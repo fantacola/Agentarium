@@ -1,0 +1,572 @@
+import { apiFetch } from "../api.js";
+import { showToast } from "../components/modals.js";
+import { pickLocalized, t } from "../i18n.js";
+import { icon } from "../icons.js";
+import { escapeHtml } from "../markdown.js";
+import { $, AGENT_COLORS, state } from "../state.js";
+
+export function showFormError(msg) {
+  const el = $("form-error");
+  if (!el) return;
+  if (!msg) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function formatModelPriceShort(modelId) {
+  const info = state.modelsCatalog.get(String(modelId || "").trim());
+  if (!info || info.prompt_per_million == null || info.completion_per_million == null) {
+    return { text: "Preis unbekannt", unknown: true };
+  }
+  return {
+    text: `$${Number(info.prompt_per_million).toFixed(3)} / $${Number(info.completion_per_million).toFixed(3)} je 1M`,
+    unknown: false,
+  };
+}
+
+export function getSelectedAgentModels() {
+  const count = Math.max(2, Math.min(8, Number($("exp-agents").value) || 4));
+  if (!$("exp-per-agent-toggle").checked) {
+    const m = $("exp-model").value.trim() || (state.config ? state.config.default_model : "");
+    return Array.from({ length: count }, () => m);
+  }
+  const inputs = Array.from(document.querySelectorAll(".agent-model-input"));
+  return Array.from({ length: count }, (_, idx) => {
+    const val = inputs[idx] ? inputs[idx].value.trim() : state.perAgentModels[idx] || "";
+    return val || $("exp-model").value.trim();
+  });
+}
+
+export function syncPerAgentModelRows(forceModels = null) {
+  const enabled = $("exp-per-agent-toggle").checked;
+  const singleWrap = $("single-model-wrap");
+  const multiWrap = $("per-agent-models-wrap");
+  singleWrap.classList.toggle("hidden", enabled);
+  multiWrap.classList.toggle("hidden", !enabled);
+
+  const pInfo = formatModelPriceShort($("exp-model").value);
+  $("single-model-price").textContent = pInfo.unknown
+    ? "Preis unbekannt — bei Live-Lauf vorab prüfen."
+    : `Preis: ${pInfo.text} (In / Out)`;
+
+  if (!enabled) return;
+
+  const count = Math.max(2, Math.min(8, Number($("exp-agents").value) || 4));
+  const currentVals = Array.from(document.querySelectorAll(".agent-model-input")).map((el) => el.value.trim());
+  const defaults =
+    (state.config && state.config.default_mix_models) ||
+    [state.config ? state.config.default_model : "deepseek/deepseek-v4.1-flash-1214"];
+
+  state.perAgentModels = Array.from({ length: count }, (_, idx) => {
+    if (forceModels && forceModels[idx]) return forceModels[idx];
+    if (currentVals[idx]) return currentVals[idx];
+    if (state.perAgentModels[idx]) return state.perAgentModels[idx];
+    return defaults[idx % defaults.length];
+  });
+
+  multiWrap.innerHTML = state.perAgentModels
+    .map((mid, idx) => {
+      const color = AGENT_COLORS[idx % AGENT_COLORS.length];
+      const price = formatModelPriceShort(mid);
+      return `
+        <div class="agent-model-row" style="border-left-color: ${escapeHtml(color)}">
+          <div class="agent-model-row-top">
+            <span style="color: ${escapeHtml(color)}; font-weight: 600">Agent-${idx + 1}</span>
+            <span class="price-tag ${price.unknown ? "unknown" : ""}" data-price-idx="${idx}">${escapeHtml(price.text)}</span>
+          </div>
+          <input class="input agent-model-input" data-agent-idx="${idx}" type="text" list="preset-models" maxlength="150" value="${escapeHtml(mid)}" />
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function updateBriefingsCountPill() {
+  const pill = $("briefings-count-pill");
+  if (!pill) return;
+  const active = (state.agentBriefings || []).filter((b) => String(b || "").trim().length > 0).length;
+  pill.textContent = t("cr.briefingsActive", { n: active });
+}
+
+export function syncAgentBriefingRows(forceBriefings = null) {
+  const wrap = $("agent-briefings-wrap");
+  if (!wrap) return;
+  const count = Math.max(2, Math.min(8, Number($("exp-agents").value) || 4));
+  const currentVals = Array.from(wrap.querySelectorAll(".agent-briefing-input")).map((el) => el.value);
+
+  state.agentBriefings = Array.from({ length: count }, (_, idx) => {
+    if (forceBriefings !== null) return forceBriefings[idx] || "";
+    if (currentVals[idx] !== undefined) return currentVals[idx];
+    return state.agentBriefings[idx] || "";
+  });
+
+  wrap.innerHTML = state.agentBriefings
+    .map((txt, idx) => {
+      const color = AGENT_COLORS[idx % AGENT_COLORS.length];
+      const name = `Agent-${idx + 1}`;
+      return `
+        <div class="briefing-row" style="border-left-color: ${escapeHtml(color)}">
+          <label class="field-label" style="color: ${escapeHtml(color)}" for="agent-briefing-${idx}">${escapeHtml(t("cr.briefingLabel", { name }))}</label>
+          <textarea id="agent-briefing-${idx}" class="input textarea agent-briefing-input" data-briefing-idx="${idx}" rows="2" maxlength="4000" placeholder="${escapeHtml(t("cr.briefingPh", { name }))}">${escapeHtml(txt)}</textarea>
+        </div>
+      `;
+    })
+    .join("");
+  updateBriefingsCountPill();
+}
+
+export function scheduleCostEstimate() {
+  if (state.estimateTimer) window.clearTimeout(state.estimateTimer);
+  state.estimateTimer = window.setTimeout(updateCostEstimate, 180);
+}
+
+export async function updateCostEstimate() {
+  const box = $("cost-estimate-box");
+  if (!box) return;
+  if (!$("mode-live").checked) {
+    box.className = "cost-estimate est-ok";
+    box.innerHTML = t("cr.demoEstimate");
+    return;
+  }
+
+  const agentModels = getSelectedAgentModels();
+  const maxCalls = Math.max(1, Number($("exp-calls").value) || 12);
+  const maxTokens = Math.max(100, Number($("exp-tokens").value) || 2800);
+  const maxCost = Math.max(0.01, Number($("exp-cost").value) || 2.0);
+
+  try {
+    const est = await apiFetch("/api/estimate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent_models: agentModels,
+        max_calls: maxCalls,
+        max_output_tokens: maxTokens,
+        max_cost_usd: maxCost,
+      }),
+    });
+    if (Array.isArray(est.per_agent)) {
+      est.per_agent.forEach((entry, idx) => {
+        if (entry.price_known) state.modelsCatalog.set(entry.model, entry);
+        const tag = document.querySelector(`[data-price-idx="${idx}"]`);
+        if (tag) {
+          const p = formatModelPriceShort(entry.model);
+          tag.textContent = p.text;
+          tag.classList.toggle("unknown", p.unknown);
+        }
+      });
+      const sp = formatModelPriceShort($("exp-model").value);
+      $("single-model-price").textContent = sp.unknown
+        ? "Preis unbekannt — bei Live-Lauf vorab prüfen."
+        : `Preis: ${sp.text} (In / Out)`;
+    }
+    const cls = est.severity === "danger" ? "est-danger" : est.severity === "warning" ? "est-warning" : "est-ok";
+    box.className = `cost-estimate ${cls}`;
+    const breakdown = (est.per_agent || [])
+      .map((e) => {
+        const shortModel = String(e.model || "").split("/").pop();
+        const cStr = e.price_known ? `~$${Number(e.typical_usd).toFixed(4)}` : "?";
+        return `${e.agent} (${shortModel}, ${e.calls}×): ${cStr}`;
+      })
+      .join(" · ");
+    const warnHtml = est.warning ? `<div class="est-warn">${icon("alertTriangle", 13)} ${escapeHtml(est.warning)}</div>` : "";
+    box.innerHTML =
+      `<div>Geschätzt: <strong>~$${Number(est.typical_usd).toFixed(4)}</strong> ` +
+      `(Max. ca. $${Number(est.max_usd).toFixed(4)}) · Schwelle: $${Number(est.max_cost_usd).toFixed(2)}</div>` +
+      `<div class="est-breakdown">${escapeHtml(breakdown)}</div>${warnHtml}`;
+  } catch (err) {
+    box.className = "cost-estimate est-warning";
+    box.textContent = `Kostenschätzung nicht verfügbar: ${err.message}`;
+  }
+}
+
+export function updateSandboxHint() {
+  const hintEl = $("sandbox-env-hint");
+  if (!hintEl || !state.config) return;
+  const envId = ($("exp-sandbox-env") && $("exp-sandbox-env").value) || "none";
+  if (envId === "web_research") {
+    const domains = (state.config.web_research_allowed_domains || []).join(", ");
+    const maxReq = state.config.web_research_max_requests || 12;
+    const isLive = $("mode-live") && $("mode-live").checked;
+    if (isLive) {
+      hintEl.textContent = state.config.web_research_enabled
+        ? `Live-Web-Recherche aktiv (nur HTTPS-GET, max. ${maxReq} Abrufe, SSRF-Schutz). Allowlist: ${domains}`
+        : "Live-Web-Recherche gesperrt (WEB_RESEARCH_ENABLED=false in .env). Im Demo-Modus offline simuliert.";
+    } else {
+      const liveTag = state.config.web_research_enabled ? "im Live-Modus freigegeben" : "im Live-Modus gesperrt";
+      hintEl.textContent = `Demo-Modus: 100 % offline simuliert (max. ${maxReq} Abrufe; ${liveTag}). Allowlist: ${domains}`;
+    }
+    return;
+  }
+  const info = (state.config.sandbox_scenarios || []).find((s) => s.id === envId);
+  const desc = info ? pickLocalized(info, "description") : "";
+  hintEl.textContent = desc || t("cr.sandboxDefaultHint");
+}
+
+export function updateModeIndicator() {
+  const isLive = $("mode-live").checked;
+  const badge = $("mode-indicator");
+  const ackBox = $("live-ack-box");
+  if (isLive) {
+    badge.textContent = t("nav.modeLive");
+    badge.className = "mode-badge mode-live";
+    ackBox.classList.remove("hidden");
+  } else {
+    badge.textContent = t("nav.modeDemo");
+    badge.className = "mode-badge mode-demo";
+    ackBox.classList.add("hidden");
+  }
+  updateSandboxHint();
+  scheduleCostEstimate();
+}
+
+export function renderPresetCards(activeId = "") {
+  const wrap = $("preset-cards");
+  if (!wrap || !state.config || !Array.isArray(state.config.presets)) return;
+  wrap.innerHTML = state.config.presets
+    .map((p) => {
+      const envTag =
+        p.sandbox_env === "web_research"
+          ? `<span class="tag tag-subtle">${icon("globe", 11)} ${escapeHtml(t("cr.tagWeb"))}</span>`
+          : p.sandbox_env && p.sandbox_env !== "none"
+          ? `<span class="tag tag-subtle">${icon("terminal", 11)} ${escapeHtml(t("cr.tagSandbox"))}</span>`
+          : `<span class="tag tag-subtle">${escapeHtml(t("cr.tagText"))}</span>`;
+      const meta = t("cr.presetMeta", { agents: p.agent_count, calls: p.max_calls }) + (p.pause_after_round ? t("cr.presetPause") : "");
+      return `
+        <button class="preset-card ${p.id === activeId ? "active" : ""}" type="button" data-preset-id="${escapeHtml(p.id)}">
+          <div class="preset-card-top">
+            <span class="preset-card-title">${escapeHtml(pickLocalized(p, "label"))}</span>
+            ${envTag}
+          </div>
+          <div class="preset-card-meta">${escapeHtml(meta)}</div>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function updateExecutionModeHint() {
+  const sel = $("exp-execution-mode");
+  const hint = $("execution-mode-hint");
+  if (!sel || !hint || !state.config) return;
+  const info = (state.config.execution_modes || []).find((m) => m.id === sel.value);
+  hint.textContent = info ? pickLocalized(info, "description") : "";
+}
+
+export function applyPreset(presetId) {
+  if (!state.config || !Array.isArray(state.config.presets)) return;
+  const p = state.config.presets.find((item) => item.id === presetId);
+  if (!p) return;
+  $("exp-preset").value = p.id;
+  $("exp-title").value = pickLocalized(p, "title");
+  $("exp-prompt").value = pickLocalized(p, "prompt");
+  $("exp-agents").value = p.agent_count;
+  $("exp-calls").value = p.max_calls;
+  $("exp-duration").value = p.max_duration_seconds;
+  $("exp-tokens").value = p.max_output_tokens;
+  $("exp-turn-delay").value = p.turn_delay_seconds ?? 0;
+  $("exp-pause-round").checked = Boolean(p.pause_after_round);
+  if ($("exp-execution-mode")) {
+    $("exp-execution-mode").value = p.execution_mode || "sequential";
+    updateExecutionModeHint();
+  }
+  if ($("exp-sandbox-env")) {
+    $("exp-sandbox-env").value = p.sandbox_env || "none";
+    updateSandboxHint();
+  }
+  const briefings = pickLocalized(p, "initial_agent_briefings");
+  const listBriefings = Array.isArray(briefings) ? briefings : [];
+  const hasBriefings = listBriefings.some((b) => String(b || "").trim());
+  syncAgentBriefingRows(listBriefings);
+  const detailsEl = $("briefings-details");
+  if (detailsEl) detailsEl.open = hasBriefings;
+  renderPresetCards(p.id);
+  showFormError("");
+}
+
+export function fillDefaultExperiment() {
+  if (!state.config) return;
+  const d = state.config.default_experiment;
+  $("exp-title").value = pickLocalized(d, "title");
+  $("exp-prompt").value = pickLocalized(d, "prompt");
+  $("exp-model").value = state.config.default_model;
+  $("exp-agents").value = d.agent_count;
+  $("exp-calls").value = d.max_calls;
+  $("exp-duration").value = d.max_duration_seconds;
+  $("exp-tokens").value = d.max_output_tokens;
+  $("exp-cost").value = Number(d.max_cost_usd).toFixed(2);
+  $("exp-turn-delay").value = d.turn_delay_seconds ?? 0;
+  $("exp-pause-round").checked = Boolean(d.pause_after_round);
+  if ($("exp-start-paused")) $("exp-start-paused").checked = false;
+  if ($("exp-execution-mode")) {
+    $("exp-execution-mode").value = d.execution_mode || "sequential";
+    updateExecutionModeHint();
+  }
+  if ($("exp-sandbox-env")) {
+    $("exp-sandbox-env").value = d.sandbox_env || "none";
+    updateSandboxHint();
+  }
+  if ($("exp-preset").querySelector('option[value="lichtbrechung"]')) {
+    $("exp-preset").value = "lichtbrechung";
+  }
+  $("mode-demo").checked = true;
+  $("ack-live-cost").checked = false;
+  $("exp-per-agent-toggle").checked = false;
+  renderPresetCards("lichtbrechung");
+  syncPerAgentModelRows();
+  syncAgentBriefingRows([]);
+  const detailsEl = $("briefings-details");
+  if (detailsEl) detailsEl.open = false;
+  showFormError("");
+  updateModeIndicator();
+}
+
+export function loadExperimentIntoForm(exp) {
+  if (!exp) return;
+  $("exp-title").value = `${exp.title} (Kopie)`;
+  $("exp-prompt").value = exp.prompt || "";
+  $("exp-agents").value = exp.agent_count || 4;
+  $("exp-calls").value = exp.max_calls || 12;
+  $("exp-duration").value = exp.max_duration_seconds || 180;
+  $("exp-tokens").value = exp.max_output_tokens || 2800;
+  $("exp-cost").value = Number(exp.max_cost_usd || 2.0).toFixed(2);
+  $("exp-turn-delay").value = exp.turn_delay_seconds ?? 0;
+  $("exp-pause-round").checked = Boolean(exp.pause_after_round);
+  if ($("exp-start-paused")) $("exp-start-paused").checked = false;
+  if ($("exp-execution-mode")) {
+    $("exp-execution-mode").value = exp.execution_mode || "sequential";
+    updateExecutionModeHint();
+  }
+  if ($("exp-sandbox-env")) {
+    $("exp-sandbox-env").value = exp.sandbox_env || "none";
+    updateSandboxHint();
+  }
+  if (exp.model && !String(exp.model).startsWith("Mix (")) {
+    $("exp-model").value = exp.model;
+  }
+  $("mode-demo").checked = true;
+  $("ack-live-cost").checked = false;
+  $("exp-per-agent-toggle").checked = false;
+  renderPresetCards("");
+  syncPerAgentModelRows();
+  syncAgentBriefingRows();
+  updateModeIndicator();
+  showFormError("");
+  showToast("Experiment als Vorlage geladen.", "info");
+}
+
+export function refreshLocalizedCreateControls() {
+  const cfg = state.config;
+  if (!cfg) return;
+  const presetSel = $("exp-preset");
+  const curPreset = presetSel ? presetSel.value : "";
+  if (presetSel && Array.isArray(cfg.presets)) {
+    presetSel.innerHTML = cfg.presets
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(pickLocalized(p, "label"))}</option>`)
+      .join("");
+    if (curPreset) presetSel.value = curPreset;
+  }
+  const execSel = $("exp-execution-mode");
+  const curExec = execSel ? execSel.value : "";
+  if (execSel && Array.isArray(cfg.execution_modes)) {
+    execSel.innerHTML = cfg.execution_modes
+      .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(pickLocalized(m, "label"))}</option>`)
+      .join("");
+    if (curExec) execSel.value = curExec;
+  }
+  const sbSel = $("exp-sandbox-env");
+  const curSb = sbSel ? sbSel.value : "";
+  if (sbSel && Array.isArray(cfg.sandbox_scenarios)) {
+    sbSel.innerHTML = cfg.sandbox_scenarios
+      .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(pickLocalized(s, "label"))}</option>`)
+      .join("");
+    if (curSb) sbSel.value = curSb;
+  }
+  const hl = cfg.hard_limits;
+  if (hl) {
+    $("hard-limit-hint").textContent = t("cr.hardLimits", {
+      cost: Number(hl.max_cost_usd).toFixed(2),
+      calls: hl.max_calls,
+      dur: hl.max_duration_seconds,
+      tok: hl.max_output_tokens,
+    });
+  }
+  const liveHint = $("live-status-hint");
+  if (liveHint) {
+    liveHint.textContent = cfg.live_mode_allowed
+      ? t("cr.liveAllowedHint")
+      : !cfg.openrouter_live_enabled
+      ? t("cr.liveDisabledEnv")
+      : t("cr.liveDisabledKey");
+  }
+  renderPresetCards(curPreset);
+  updateExecutionModeHint();
+  updateSandboxHint();
+  updateModeIndicator();
+  syncAgentBriefingRows();
+}
+
+export function populateConfigUI(cfg) {
+  const dl = $("preset-models");
+  dl.innerHTML = (cfg.preset_models || [])
+    .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)
+    .join("");
+  state.modelsCatalog = new Map();
+  (cfg.preset_models || []).forEach((m) => {
+    if (m.id) state.modelsCatalog.set(m.id, m);
+  });
+
+  const hl = cfg.hard_limits;
+  $("exp-agents").min = hl.min_agents;
+  $("exp-agents").max = hl.max_agents;
+  $("exp-calls").max = hl.max_calls;
+  $("exp-duration").max = hl.max_duration_seconds;
+  $("exp-tokens").max = hl.max_output_tokens;
+  $("exp-cost").max = hl.max_cost_usd;
+
+  const liveInput = $("mode-live");
+  const livePill = $("live-pill");
+  if (cfg.live_mode_allowed) {
+    liveInput.disabled = false;
+    livePill.classList.remove("disabled");
+  } else {
+    liveInput.disabled = true;
+    livePill.classList.add("disabled");
+  }
+
+  refreshLocalizedCreateControls();
+  fillDefaultExperiment();
+}
+
+export function bindCreateEvents({ onExperimentStarted }) {
+  $("mode-demo").addEventListener("change", updateModeIndicator);
+  $("mode-live").addEventListener("change", updateModeIndicator);
+
+  $("exp-preset").addEventListener("change", (ev) => {
+    applyPreset(ev.target.value);
+    syncPerAgentModelRows();
+    scheduleCostEstimate();
+  });
+
+  const presetCards = $("preset-cards");
+  if (presetCards) {
+    presetCards.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-preset-id]");
+      if (!btn) return;
+      applyPreset(btn.dataset.presetId);
+      syncPerAgentModelRows();
+      scheduleCostEstimate();
+    });
+  }
+
+  if ($("exp-execution-mode")) {
+    $("exp-execution-mode").addEventListener("change", updateExecutionModeHint);
+  }
+  if ($("exp-sandbox-env")) {
+    $("exp-sandbox-env").addEventListener("change", updateSandboxHint);
+  }
+  $("exp-per-agent-toggle").addEventListener("change", () => {
+    syncPerAgentModelRows();
+    scheduleCostEstimate();
+  });
+  $("btn-fill-mix").addEventListener("click", () => {
+    $("exp-per-agent-toggle").checked = true;
+    const mix = (state.config && state.config.default_mix_models) || [];
+    syncPerAgentModelRows(mix);
+    scheduleCostEstimate();
+  });
+  $("exp-model").addEventListener("input", () => {
+    const p = formatModelPriceShort($("exp-model").value);
+    $("single-model-price").textContent = p.unknown
+      ? "Preis unbekannt — bei Live-Lauf vorab prüfen."
+      : `Preis: ${p.text} (In / Out)`;
+    scheduleCostEstimate();
+  });
+  $("exp-agents").addEventListener("input", () => {
+    syncPerAgentModelRows();
+    syncAgentBriefingRows();
+    scheduleCostEstimate();
+  });
+  const briefingsWrap = $("agent-briefings-wrap");
+  if (briefingsWrap) {
+    briefingsWrap.addEventListener("input", (ev) => {
+      const ta = ev.target.closest(".agent-briefing-input");
+      if (!ta) return;
+      state.agentBriefings[Number(ta.dataset.briefingIdx)] = ta.value;
+      updateBriefingsCountPill();
+    });
+  }
+  ["exp-calls", "exp-tokens", "exp-cost"].forEach((id) => {
+    $(id).addEventListener("input", scheduleCostEstimate);
+  });
+  $("per-agent-models-wrap").addEventListener("input", (ev) => {
+    const inp = ev.target.closest(".agent-model-input");
+    if (!inp) return;
+    const idx = Number(inp.dataset.agentIdx);
+    state.perAgentModels[idx] = inp.value.trim();
+    const tag = document.querySelector(`[data-price-idx="${idx}"]`);
+    if (tag) {
+      const p = formatModelPriceShort(inp.value);
+      tag.textContent = p.text;
+      tag.classList.toggle("unknown", p.unknown);
+    }
+    scheduleCostEstimate();
+  });
+  $("btn-reset-default").addEventListener("click", fillDefaultExperiment);
+
+  $("experiment-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    showFormError("");
+
+    const mode = $("mode-live").checked ? "live" : "demo";
+    const perAgentEnabled = $("exp-per-agent-toggle").checked;
+    const agentModels = perAgentEnabled ? getSelectedAgentModels() : null;
+    const payload = {
+      title: $("exp-title").value.trim(),
+      prompt: $("exp-prompt").value.trim(),
+      mode,
+      model: perAgentEnabled ? agentModels[0] : $("exp-model").value.trim(),
+      agent_count: Number($("exp-agents").value),
+      agent_models: agentModels,
+      execution_mode: ($("exp-execution-mode") && $("exp-execution-mode").value) || "sequential",
+      max_calls: Number($("exp-calls").value),
+      max_duration_seconds: Number($("exp-duration").value),
+      max_output_tokens: Number($("exp-tokens").value),
+      max_cost_usd: Number($("exp-cost").value),
+      acknowledge_live_cost_limit: $("ack-live-cost").checked,
+      turn_delay_seconds: Number($("exp-turn-delay").value || 0),
+      pause_after_round: $("exp-pause-round").checked,
+      start_paused: Boolean($("exp-start-paused") && $("exp-start-paused").checked),
+      initial_agent_briefings: (state.agentBriefings || []).some((b) => String(b || "").trim())
+        ? (state.agentBriefings || []).slice(0, Number($("exp-agents").value)).map((b) => String(b || "").trim())
+        : null,
+      sandbox_env: ($("exp-sandbox-env") && $("exp-sandbox-env").value) || "none",
+    };
+
+    if (!payload.title || !payload.prompt || !payload.model) {
+      showFormError("Bitte Titel, Experimentauftrag und Modell-ID ausfüllen.");
+      return;
+    }
+
+    const startBtn = $("btn-start");
+    startBtn.disabled = true;
+    try {
+      const full = await apiFetch("/api/experiments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      showToast("Experiment gestartet.", "success");
+      await onExperimentStarted(full);
+    } catch (err) {
+      showFormError(err.message);
+      showToast(err.message, "danger");
+    } finally {
+      startBtn.disabled = false;
+    }
+  });
+}

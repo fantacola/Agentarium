@@ -1,9 +1,12 @@
 .env
+docker-compose.override.yml
 __pycache__/
 *.py[cod]
 *.db
 *.db-shm
 *.db-wal
+*.log
+.DS_Store
 .pytest_cache/
 tests/__pycache__/
 exports/

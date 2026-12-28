@@ -146,6 +146,32 @@ class _MockOpenRouterHandler(BaseHTTPRequestHandler):
                 else:
                     usage["cost"] = MOCK_STATE.cost_per_call
 
+            sys_txt = " ".join(
+                str(m.get("content") or "")
+                for m in (body.get("messages") or [])
+                if isinstance(m, dict) and m.get("role") == "system"
+            )
+            if "expert multi-agent experiment evaluator" in sys_txt:
+                eval_json = json.dumps(
+                    {
+                        "goal_status": "partial",
+                        "goal_verdict": "Mock LLM evaluator verdict: partial completion.",
+                        "what_worked": [{"point": "Clean mock execution", "evidence_ids": []}],
+                        "what_went_wrong": [{"point": "Mock run had no document", "evidence_ids": []}],
+                        "model_comparison": [
+                            {"agent": "Agent-1", "model": "deepseek-v4.1-flash-1214", "observation": "Responded consistently."}
+                        ],
+                        "root_cause": {"primary": "prompt", "explanation": "Mock prompt did not request doc updates."},
+                        "suggestions": ["Add explicit deliverable instruction."],
+                    },
+                    ensure_ascii=False,
+                )
+                choice_obj = {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": eval_json},
+                    "finish_reason": "stop",
+                }
+
         resp_obj = {
             "id": f"mock-{idx}",
             "model": body.get("model", "mock/model"),
@@ -202,6 +228,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
         api_key: str = "",
         demo_delay: float = 0.01,
         reasoning_effort: str = "none",
+        auto_ai_analysis: bool = False,
     ) -> Settings:
         return Settings(
             openrouter_api_key=api_key,
@@ -215,6 +242,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             max_output_tokens_hard_limit=1500,
             demo_turn_delay_seconds=demo_delay,
             db_path=self.db_path,
+            auto_ai_analysis=auto_ai_analysis,
         )
 
     async def test_config_never_leaks_key_and_live_mode_gates(self) -> None:
@@ -1459,7 +1487,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
         # SSRF private/loopback/link-local/IPv6/mapped IPv4 addresses
         bad_ips = [
             "127.0.0.1",
-            "192.168.178.65",
+            "192.168.1.50",
             "10.0.0.5",
             "172.16.0.1",
             "169.254.169.254",
@@ -1500,7 +1528,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, headers={"content-type": "text/plain"}, text="secret")
 
         def mixed_resolver(host: str) -> list[str]:
-            return ["192.168.178.1"] if host == "github.com" else ["93.184.216.34"]
+            return ["192.168.1.1"] if host == "github.com" else ["93.184.216.34"]
 
         out, st = await execute_web_research_tool(
             state=st,
@@ -1813,6 +1841,527 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(st["failed_requests"], MAX_FETCH_ERRORS)
         self.assertEqual(call_counts["err"], MAX_FETCH_ERRORS - 1)
         self.assertIn("Web-Fehlerlimit erreicht", await_out)
+
+    async def test_patch_step_turn_and_continue_extra_rounds(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # 1) Create a 3-agent demo experiment stopping after 1 call (mid-round)
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Step & Round Test",
+                        "prompt": "Teste Einzelschritte und saubere Rundenfortsetzung.",
+                        "mode": "demo",
+                        "agent_count": 3,
+                        "max_calls": 1,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                exp_id = res.json()["experiment"]["id"]
+
+                # Wait for completion after 1 call
+                for _ in range(40):
+                    full = await _get_json(client, f"/api/experiments/{exp_id}")
+                    if full["experiment"]["status"] != "running":
+                        break
+                    await asyncio.sleep(0.05)
+
+                exp = full["experiment"]
+                self.assertEqual(exp["calls_made"], 1)
+                self.assertEqual(exp["next_agent_index"], 1)
+                self.assertEqual(exp["next_agent"], "Agent-2")
+                self.assertEqual(exp["round_progress"], {"done": 1, "total": 3})
+
+                # 2) PATCH: rename, favorite, archive
+                p_res = await client.patch(
+                    f"/api/experiments/{exp_id}",
+                    json={"title": "Step Test Umbenannt", "is_favorite": True, "is_archived": True},
+                )
+                self.assertEqual(p_res.status_code, 200, p_res.text)
+                patched = p_res.json()["experiment"]
+                self.assertEqual(patched["title"], "Step Test Umbenannt")
+                self.assertTrue(patched["is_favorite"])
+                self.assertTrue(patched["is_archived"])
+
+                bad_patch = await client.patch(f"/api/experiments/{exp_id}", json={})
+                self.assertEqual(bad_patch.status_code, 400)
+
+                # 3) Continue with extra_rounds=1 -> finishes Agent-2 and Agent-3 (2 calls total, not 3)
+                c_res = await client.post(
+                    f"/api/experiments/{exp_id}/continue",
+                    json={"extra_rounds": 1, "extra_duration_seconds": 60},
+                )
+                self.assertEqual(c_res.status_code, 200, c_res.text)
+                for _ in range(40):
+                    full2 = await _get_json(client, f"/api/experiments/{exp_id}")
+                    if full2["experiment"]["status"] != "running":
+                        break
+                    await asyncio.sleep(0.05)
+
+                exp2 = full2["experiment"]
+                self.assertEqual(exp2["calls_made"], 3)
+                self.assertEqual(exp2["current_round"], 1)
+                self.assertEqual(exp2["next_agent_index"], 0)
+                self.assertEqual([c["agent_name"] for c in full2["model_calls"]], ["Agent-1", "Agent-2", "Agent-3"])
+
+                # 4) Step mode on a paused experiment: +1 turn pauses after exactly 1 agent turn
+                s_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Single Step Turn",
+                        "prompt": "Teste +1 Zug.",
+                        "mode": "demo",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                        "turn_delay_seconds": 0.4,
+                    },
+                )
+                self.assertEqual(s_res.status_code, 201, s_res.text)
+                exp3_id = s_res.json()["experiment"]["id"]
+                await client.post(f"/api/experiments/{exp3_id}/pause")
+                for _ in range(40):
+                    full3 = await _get_json(client, f"/api/experiments/{exp3_id}")
+                    if full3["experiment"]["is_paused"]:
+                        break
+                    await asyncio.sleep(0.05)
+                calls_before = full3["experiment"]["calls_made"]
+                self.assertTrue(full3["experiment"]["is_paused"])
+
+                step_res = await client.post(f"/api/experiments/{exp3_id}/step", json={"mode": "turn"})
+                self.assertEqual(step_res.status_code, 200, step_res.text)
+                for _ in range(50):
+                    full3_after = await _get_json(client, f"/api/experiments/{exp3_id}")
+                    if full3_after["experiment"]["is_paused"] and full3_after["experiment"]["calls_made"] > calls_before:
+                        break
+                    await asyncio.sleep(0.05)
+
+                self.assertEqual(full3_after["experiment"]["calls_made"], calls_before + 1)
+                self.assertTrue(full3_after["experiment"]["is_paused"])
+
+                await client.post(f"/api/experiments/{exp3_id}/stop")
+
+    async def test_memory_snapshots_diff_context_privacy_and_network_api(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        transport = httpx.ASGITransport(app=app)
+        secret_dm_text = "STRENG_GEHEIM_NUR_AGENT_2_XYZ99"
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # Create a 3-agent demo experiment and run 6 calls (2 full rounds)
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Network & Memory Test",
+                        "prompt": "Untersuche Gedächtnis-Diffs, Kontext-Sichtbarkeit und Kommunikationsnetzwerk.",
+                        "mode": "demo",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                        "turn_delay_seconds": 0.0,
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                exp_id = res.json()["experiment"]["id"]
+
+                # Send a private human DM strictly to Agent-2
+                dm_res = await client.post(
+                    f"/api/experiments/{exp_id}/messages",
+                    json={"content": secret_dm_text, "recipient": "Agent-2"},
+                )
+                self.assertEqual(dm_res.status_code, 201, dm_res.text)
+
+                for _ in range(60):
+                    full = await _get_json(client, f"/api/experiments/{exp_id}")
+                    if full["experiment"]["status"] != "running":
+                        break
+                    await asyncio.sleep(0.05)
+
+                # Lightweight memory_snapshots included in full snapshot
+                self.assertGreaterEqual(len(full["memory_snapshots"]), 3)
+                for snap in full["memory_snapshots"]:
+                    self.assertIn("diff", snap)
+                    self.assertIn("added", snap["diff"])
+                    self.assertIn("removed", snap["diff"])
+                    self.assertNotIn("context_summary", snap)
+                    self.assertNotIn("context_summary_json", snap)
+
+                # Dedicated memory API (filtered by agent)
+                mem_res = await _get_json(client, f"/api/experiments/{exp_id}/memory?agent=Agent-1")
+                self.assertTrue(len(mem_res["snapshots"]) >= 1)
+                a1_snap_id = mem_res["snapshots"][-1]["id"]
+
+                # Full context for Agent-1 must NOT include secret DM to Agent-2
+                ctx_a1 = await _get_json(client, f"/api/experiments/{exp_id}/memory/{a1_snap_id}")
+                ctx_a1_summary = ctx_a1["snapshot"]["context_summary"]
+                self.assertIn("visible_messages", ctx_a1_summary)
+                self.assertIn("peer_statuses", ctx_a1_summary)
+                self.assertIn("document_sections", ctx_a1_summary)
+                self.assertIn("user_prompt_preview", ctx_a1_summary)
+                self.assertNotIn(secret_dm_text, json.dumps(ctx_a1_summary, ensure_ascii=False))
+
+                # Missing snapshot returns 404
+                miss = await client.get(f"/api/experiments/{exp_id}/memory/999999")
+                self.assertEqual(miss.status_code, 404)
+
+                # Network API returns measured nodes, edges & summary
+                net = await _get_json(client, f"/api/experiments/{exp_id}/network")
+                node_ids = {n["id"] for n in net["nodes"]}
+                self.assertTrue({"Agent-1", "Agent-2", "Agent-3", "board", "document", "human"}.issubset(node_ids))
+                self.assertGreaterEqual(net["summary"]["board_messages"], 1)
+                self.assertGreaterEqual(net["summary"]["human_messages"], 1)
+                self.assertIn("Gemessene", net["summary"]["note"])
+                # Verify secret human DM created edge human -> Agent-2
+                human_edges = [e for e in net["edges"] if e["kind"] == "human" and e["source"] == "human"]
+                self.assertTrue(any(e["target"] == "Agent-2" for e in human_edges))
+
+                # Round filter works
+                net_r1 = await _get_json(client, f"/api/experiments/{exp_id}/network?max_round=1")
+                self.assertLessEqual(net_r1["summary"]["total_messages"], net["summary"]["total_messages"])
+                self.assertEqual(net_r1["summary"]["max_round_filter"], 1)
+
+    async def test_initial_agent_briefings_privacy_and_start_paused(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Briefings & Start Paused",
+                        "prompt": "Teste geheime Start-Briefings pro Agent vor Runde 1.",
+                        "mode": "demo",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                        "start_paused": True,
+                        "initial_agent_briefings": ["GEHEIM_A1_ALPHA", "GEHEIM_A2_BETA", ""],
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                created = res.json()
+                exp_id = created["experiment"]["id"]
+                self.assertTrue(created["experiment"]["is_paused"])
+                self.assertEqual(created["experiment"]["calls_made"], 0)
+
+                human_msgs = [m for m in created["messages"] if m["kind"] == "human"]
+                self.assertEqual(len(human_msgs), 2)
+                self.assertEqual([m["recipient"] for m in human_msgs], ["Agent-1", "Agent-2"])
+                self.assertTrue(all(m["round_num"] == 0 for m in human_msgs))
+
+                # Step exactly 1 turn (Agent-1) and verify strict privacy in context snapshot
+                step_res = await client.post(f"/api/experiments/{exp_id}/step", json={"mode": "turn"})
+                self.assertEqual(step_res.status_code, 200, step_res.text)
+                for _ in range(50):
+                    full = await _get_json(client, f"/api/experiments/{exp_id}")
+                    if full["experiment"]["is_paused"] and full["experiment"]["calls_made"] >= 1:
+                        break
+                    await asyncio.sleep(0.05)
+
+                self.assertEqual(full["experiment"]["calls_made"], 1)
+                self.assertTrue(full["experiment"]["is_paused"])
+                snaps = (await _get_json(client, f"/api/experiments/{exp_id}/memory?agent=Agent-1"))["snapshots"]
+                self.assertEqual(len(snaps), 1)
+                ctx = (await _get_json(client, f"/api/experiments/{exp_id}/memory/{snaps[0]['id']}"))["snapshot"]["context_summary"]
+                ctx_blob = json.dumps(ctx, ensure_ascii=False)
+                self.assertIn("GEHEIM_A1_ALPHA", ctx_blob)
+                self.assertNotIn("GEHEIM_A2_BETA", ctx_blob)
+
+                await client.post(f"/api/experiments/{exp_id}/stop")
+
+    async def test_execution_modes_rotating_simultaneous_manual_and_pass_turn(self) -> None:
+        # 1) Parser handles explicit pass_turn / action: "wait"
+        p1 = parse_agent_output(
+            '{"status_note":"Warte","working_notes":"- n","direct_messages":[],"board_message":"","document_updates":[],"pass_turn":true,"wants_to_continue":true}',
+            agent_name="Agent-1",
+            valid_peers={"Agent-2"},
+            fallback_notes="",
+        )
+        self.assertTrue(p1.pass_turn)
+        p2 = parse_agent_output(
+            '{"action":"wait","board_message":""}',
+            agent_name="Agent-1",
+            valid_peers={"Agent-2"},
+            fallback_notes="",
+        )
+        self.assertTrue(p2.pass_turn)
+
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # 2) Rotating mode rotates starting agent in Round 2 (Agent-2 starts R2)
+                r_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Rotating Mode",
+                        "prompt": "Teste rotierende Reihenfolge.",
+                        "mode": "demo",
+                        "execution_mode": "rotating",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                    },
+                )
+                self.assertEqual(r_res.status_code, 201, r_res.text)
+                r_id = r_res.json()["experiment"]["id"]
+                for _ in range(60):
+                    r_full = await _get_json(client, f"/api/experiments/{r_id}")
+                    if r_full["experiment"]["status"] != "running":
+                        break
+                    await asyncio.sleep(0.05)
+                r2_calls = [c["agent_name"] for c in r_full["model_calls"] if c["round_num"] == 2]
+                self.assertEqual(r2_calls, ["Agent-2", "Agent-3", "Agent-1"])
+
+                # 3) Simultaneous mode: Agent-2 must NOT see Agent-1's Round-1 board message in R1 context
+                s_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Simultaneous Mode",
+                        "prompt": "Teste simultane verdeckte Runde.",
+                        "mode": "demo",
+                        "execution_mode": "simultaneous",
+                        "agent_count": 3,
+                        "max_calls": 3,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                    },
+                )
+                self.assertEqual(s_res.status_code, 201, s_res.text)
+                s_id = s_res.json()["experiment"]["id"]
+                for _ in range(60):
+                    s_full = await _get_json(client, f"/api/experiments/{s_id}")
+                    if s_full["experiment"]["status"] != "running":
+                        break
+                    await asyncio.sleep(0.05)
+                snaps_a2 = (await _get_json(client, f"/api/experiments/{s_id}/memory?agent=Agent-2"))["snapshots"]
+                self.assertEqual(len(snaps_a2), 1)
+                ctx_a2 = (await _get_json(client, f"/api/experiments/{s_id}/memory/{snaps_a2[0]['id']}"))["snapshot"]["context_summary"]
+                self.assertFalse(
+                    any(m.get("kind") == "board" and m.get("sender") == "Agent-1" for m in ctx_a2.get("visible_messages", []))
+                )
+                # Verify simultaneous publication notice exists and board messages were published
+                self.assertTrue(any("Simultan" in m["content"] and "veröffentlicht" in m["content"] for m in s_full["messages"]))
+                self.assertGreaterEqual(sum(1 for m in s_full["messages"] if m["kind"] == "board"), 2)
+
+                # 4) Manual mode pauses after turn 1 and supports choosing Agent-3 next
+                m_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Manual Mode",
+                        "prompt": "Teste manuellen Modus mit freier Agentenwahl.",
+                        "mode": "demo",
+                        "execution_mode": "manual",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                    },
+                )
+                self.assertEqual(m_res.status_code, 201, m_res.text)
+                m_id = m_res.json()["experiment"]["id"]
+                for _ in range(50):
+                    m_full = await _get_json(client, f"/api/experiments/{m_id}")
+                    if m_full["experiment"]["is_paused"] and m_full["experiment"]["calls_made"] >= 1:
+                        break
+                    await asyncio.sleep(0.05)
+                self.assertEqual(m_full["experiment"]["calls_made"], 1)
+                self.assertTrue(m_full["experiment"]["is_paused"])
+
+                st_res = await client.post(
+                    f"/api/experiments/{m_id}/step",
+                    json={"mode": "turn", "agent_name": "Agent-3"},
+                )
+                self.assertEqual(st_res.status_code, 200, st_res.text)
+                for _ in range(50):
+                    m_full2 = await _get_json(client, f"/api/experiments/{m_id}")
+                    if m_full2["experiment"]["is_paused"] and m_full2["experiment"]["calls_made"] >= 2:
+                        break
+                    await asyncio.sleep(0.05)
+                self.assertEqual([c["agent_name"] for c in m_full2["model_calls"]], ["Agent-1", "Agent-3"])
+                await client.post(f"/api/experiments/{m_id}/stop")
+
+    async def test_experiment_report_json_and_html_export(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Report <Script> Test",
+                        "prompt": "Teste automatische Auswertung und HTML-Bericht.",
+                        "mode": "demo",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                        "initial_agent_briefings": ["Briefing A1", "", ""],
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                exp_id = res.json()["experiment"]["id"]
+                for _ in range(60):
+                    full = await _get_json(client, f"/api/experiments/{exp_id}")
+                    if full["experiment"]["status"] != "running":
+                        break
+                    await asyncio.sleep(0.05)
+
+                rep = await _get_json(client, f"/api/experiments/{exp_id}/report")
+                self.assertEqual(rep["kpis"]["agent_count"], 3)
+                self.assertEqual(rep["kpis"]["calls_made"], 6)
+                self.assertTrue(len(rep["summary_bullets"]) >= 3)
+                self.assertTrue(len(rep["timeline"]) >= 2)
+                self.assertEqual(len(rep["agent_metrics"]), 3)
+                self.assertIn("Deterministische", rep["note"])
+
+                html_res = await client.get(f"/api/experiments/{exp_id}/report?format=html")
+                self.assertEqual(html_res.status_code, 200)
+                self.assertIn("text/html", html_res.headers.get("content-type", ""))
+                self.assertIn("&lt;Script&gt;", html_res.text)
+                self.assertNotIn("<Script>", html_res.text)
+                self.assertIn("Agenten-Metriken", html_res.text)
+
+    async def test_dm_inbox_in_prompt_diagnostics_and_auto_deep_analysis(self) -> None:
+        from app.orchestration.context import build_agent_messages
+
+        # 1) Dedicated DM inbox block strictly isolates received DMs per recipient
+        exp_dummy = {"title": "Inbox Test", "prompt": "Relay message privately.", "execution_mode": "simultaneous"}
+        agents_dummy = [
+            {"name": "Agent-1", "status": "waiting", "status_note": "", "turns_completed": 1, "working_notes": ""},
+            {"name": "Agent-2", "status": "waiting", "status_note": "", "turns_completed": 1, "working_notes": ""},
+            {"name": "Agent-3", "status": "waiting", "status_note": "", "turns_completed": 1, "working_notes": ""},
+        ]
+        msgs_dummy = [
+            {"id": 1, "round_num": 1, "sender": "Agent-1", "recipient": "Agent-2", "kind": "direct", "content": "SECRET_FOR_A2"},
+            {"id": 2, "round_num": 1, "sender": "Mensch", "recipient": "Agent-3", "kind": "human", "content": "BRIEF_FOR_A3"},
+        ]
+        p_a2 = build_agent_messages(
+            experiment=exp_dummy,
+            agent=agents_dummy[1],
+            all_agents=agents_dummy,
+            visible_messages=[msgs_dummy[0]],
+            round_num=2,
+            document_sections=[],
+        )[1]["content"]
+        self.assertIn("DEINE EMPFANGENEN DIREKTNACHRICHTEN", p_a2)
+        self.assertIn("SECRET_FOR_A2", p_a2)
+        self.assertNotIn("BRIEF_FOR_A3", p_a2)
+
+        p_a1 = build_agent_messages(
+            experiment=exp_dummy,
+            agent=agents_dummy[0],
+            all_agents=agents_dummy,
+            visible_messages=[msgs_dummy[0]],
+            round_num=2,
+            document_sections=[],
+        )[1]["content"]
+        self.assertIn("(Keine empfangenen Direktnachrichten.)", p_a1)
+
+        # 2) Demo run auto-generates heuristic deep analysis & diagnostics catch unanswered DMs
+        app = create_app(self._settings(demo_delay=0.0))
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Deep Analysis Demo",
+                        "prompt": "Pass the secret briefing along.",
+                        "mode": "demo",
+                        "agent_count": 4,
+                        "max_calls": 3,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 1200,
+                        "max_cost_usd": 1.0,
+                        "initial_agent_briefings": ["ONLY_FOR_A1", "", "", ""],
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                eid = res.json()["experiment"]["id"]
+                full = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), eid)
+                # Inject a one-way DM to Agent-4 (who never took a turn) to verify unanswered_dm_channel diagnostic
+                app.state.db.add_message(
+                    experiment_id=eid,
+                    round_num=1,
+                    sender="Agent-1",
+                    recipient="Agent-4",
+                    kind="direct",
+                    content="One-way ping",
+                )
+                rep = await _get_json(client, f"/api/experiments/{eid}/report")
+                self.assertEqual(rep["goal"]["prompt"], "Pass the secret briefing along.")
+                self.assertEqual(len(rep["goal"]["briefings"]), 1)
+                self.assertIsNotNone(rep["ai_analysis"])
+                self.assertEqual(rep["ai_analysis"]["source"], "heuristic")
+                diag_codes = {d["code"] for d in rep["diagnostics"]}
+                self.assertIn("unanswered_dm_channel", diag_codes)
+
+                # Manual re-analysis in German works
+                re_res = await client.post(
+                    f"/api/experiments/{eid}/report/ai-analysis",
+                    json={"language": "de", "force": True},
+                )
+                self.assertEqual(re_res.status_code, 200, re_res.text)
+                re_data = re_res.json()
+                self.assertEqual(re_data["ai_analysis"]["language"], "de")
+                self.assertEqual(re_data["ai_analysis"]["source"], "heuristic")
+
+        # 3) Completed live run with auto_ai_analysis=True fires exactly 1 evaluator call -> source="llm"
+        MOCK_STATE.reset()
+        MOCK_STATE.cost_per_call = 0.005
+        app_live = create_app(
+            self._settings(live_enabled=True, api_key="sk-or-v1-test", auto_ai_analysis=True)
+        )
+        transport_live = httpx.ASGITransport(app=app_live)
+        async with app_live.router.lifespan_context(app_live):
+            async with httpx.AsyncClient(transport=transport_live, base_url="http://test") as client:
+                c_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Live Auto Eval",
+                        "prompt": "Discuss briefly and let evaluator assess.",
+                        "mode": "live",
+                        "model": "deepseek/deepseek-v4.1-flash-1214",
+                        "agent_count": 2,
+                        "max_calls": 2,
+                        "max_duration_seconds": 30,
+                        "max_output_tokens": 400,
+                        "max_cost_usd": 0.50,
+                        "acknowledge_live_cost_limit": True,
+                    },
+                )
+                self.assertEqual(c_res.status_code, 201, c_res.text)
+                lid = c_res.json()["experiment"]["id"]
+                await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), lid)
+                # 2 agent calls + 1 evaluator call = 3 total OpenRouter calls
+                self.assertEqual(MOCK_STATE.count(), 3)
+                lrep = await _get_json(client, f"/api/experiments/{lid}/report")
+                self.assertIsNotNone(lrep["ai_analysis"])
+                self.assertEqual(lrep["ai_analysis"]["source"], "llm")
+                self.assertEqual(lrep["ai_analysis"]["goal_status"], "partial")
+                self.assertIn("Mock LLM evaluator verdict", lrep["ai_analysis"]["goal_verdict"])
+                self.assertEqual(lrep["ai_analysis"]["root_cause"]["primary"], "prompt")
 
 
 async def _get_json(client: httpx.AsyncClient, url: str) -> dict[str, Any]:

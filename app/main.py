@@ -15,9 +15,18 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.analytics import build_experiment_report, render_experiment_report_html
 from app.config import Settings, get_settings
 from app.db import Database
-from app.models import ContinueExperimentRequest, CreateExperimentRequest, EstimateCostRequest, HumanMessageRequest
+from app.models import (
+    ContinueExperimentRequest,
+    CreateExperimentRequest,
+    EstimateCostRequest,
+    GenerateAnalysisRequest,
+    HumanMessageRequest,
+    StepExperimentRequest,
+    UpdateExperimentRequest,
+)
 from app.orchestrator import ExperimentManager
 from app.pricing import DEFAULT_MIX_MODELS, ModelCatalog
 
@@ -186,6 +195,136 @@ def _render_shared_document_html(full: dict[str, Any]) -> str:
         f"{inner}"
         "</body></html>\n"
     )
+
+
+def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None) -> dict[str, Any]:
+    """Build measured communication graph (edges & counts strictly from observed events)."""
+    exp = full["experiment"]
+    agents = full.get("agents") or []
+    all_messages = full.get("messages") or []
+    doc_sections = full.get("document_sections") or []
+
+    max_round_available = max(
+        [int(exp.get("current_round") or 0)] + [int(m.get("round_num") or 0) for m in all_messages]
+    )
+    if max_round is not None:
+        messages = [m for m in all_messages if int(m.get("round_num") or 0) <= int(max_round)]
+    else:
+        messages = list(all_messages)
+
+    agent_names = {a["name"] for a in agents}
+    stats: dict[str, dict[str, int]] = {
+        a["name"]: {
+            "messages_sent": 0,
+            "dm_sent": 0,
+            "dm_received": 0,
+            "doc_updates": 0,
+            "tool_calls": 0,
+        }
+        for a in agents
+    }
+
+    edge_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def add_edge(source: str, target: str, kind: str, msg_id: int, round_num: int) -> None:
+        key = (source, target, kind)
+        entry = edge_map.get(key)
+        if entry is None:
+            entry = {
+                "source": source,
+                "target": target,
+                "kind": kind,
+                "count": 0,
+                "last_round": 0,
+                "message_ids": [],
+            }
+            edge_map[key] = entry
+        entry["count"] += 1
+        entry["last_round"] = max(entry["last_round"], int(round_num or 0))
+        entry["message_ids"].append(msg_id)
+
+    board_count = 0
+    dm_count = 0
+    doc_count = 0
+    tool_count = 0
+    human_count = 0
+
+    for m in messages:
+        mid = int(m.get("id") or 0)
+        rnum = int(m.get("round_num") or 0)
+        sender = str(m.get("sender") or "")
+        recipient = m.get("recipient")
+        kind = str(m.get("kind") or "")
+        content = str(m.get("content") or "")
+
+        if kind == "board" and sender in agent_names:
+            board_count += 1
+            stats[sender]["messages_sent"] += 1
+            add_edge(sender, "board", "board", mid, rnum)
+        elif kind == "direct" and sender in agent_names and recipient in agent_names:
+            dm_count += 1
+            stats[sender]["messages_sent"] += 1
+            stats[sender]["dm_sent"] += 1
+            stats[recipient]["dm_received"] += 1
+            add_edge(sender, recipient, "direct", mid, rnum)
+        elif kind == "human":
+            human_count += 1
+            if recipient and recipient in agent_names:
+                add_edge("human", recipient, "human", mid, rnum)
+            else:
+                add_edge("human", "board", "human", mid, rnum)
+        elif kind == "system" and sender == "Tool":
+            tool_count += 1
+            if recipient and recipient in agent_names:
+                stats[recipient]["tool_calls"] += 1
+                add_edge(recipient, "tools", "tool", mid, rnum)
+        elif kind == "system" and sender == "System" and " hat Abschnitt " in content:
+            author = content.split(" hat Abschnitt ", 1)[0].strip()
+            if author in agent_names:
+                doc_count += 1
+                stats[author]["doc_updates"] += 1
+                add_edge(author, "document", "document", mid, rnum)
+
+    nodes: list[dict[str, Any]] = []
+    for a in agents:
+        st = stats[a["name"]]
+        nodes.append(
+            {
+                "id": a["name"],
+                "label": a["name"],
+                "type": "agent",
+                "color": a.get("color", "#8B83FF"),
+                "status": a.get("status", "waiting"),
+                "model": a.get("model", ""),
+                "turns_completed": int(a.get("turns_completed") or 0),
+                **st,
+            }
+        )
+    nodes.append({"id": "board", "label": "Brett", "type": "board", "count": board_count + human_count})
+    nodes.append({"id": "document", "label": "Dokument", "type": "document", "count": len(doc_sections), "updates": doc_count})
+    nodes.append({"id": "human", "label": "Mensch", "type": "human", "count": human_count})
+    if str(exp.get("sandbox_env") or "none") != "none" or tool_count > 0:
+        nodes.append({"id": "tools", "label": "Tools", "type": "tools", "count": tool_count})
+
+    total_comm = board_count + dm_count
+    dm_ratio = round(dm_count / total_comm, 3) if total_comm > 0 else 0.0
+
+    return {
+        "nodes": nodes,
+        "edges": list(edge_map.values()),
+        "summary": {
+            "total_messages": len(messages),
+            "board_messages": board_count,
+            "direct_messages": dm_count,
+            "doc_updates": doc_count,
+            "tool_calls": tool_count,
+            "human_messages": human_count,
+            "dm_ratio": dm_ratio,
+            "max_round_available": max_round_available,
+            "max_round_filter": max_round,
+            "note": "Gemessene Kommunikationsverbindungen (keine KI-Interpretation)",
+        },
+    }
 
 
 def _render_markdown_export(full: dict[str, Any]) -> str:
@@ -498,6 +637,18 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
                     detail=f"agent_models muss genau {payload.agent_count} nicht-leere Modell-IDs enthalten.",
                 )
 
+        if payload.initial_agent_briefings is not None:
+            if len(payload.initial_agent_briefings) > payload.agent_count:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"initial_agent_briefings darf höchstens {payload.agent_count} Einträge enthalten.",
+                )
+            if any(len(str(b or "")) > 4000 for b in payload.initial_agent_briefings):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Jedes geheime Start-Briefing darf höchstens 4000 Zeichen lang sein.",
+                )
+
         try:
             full = await manager.start_experiment(
                 title=payload.title,
@@ -511,8 +662,11 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
                 max_cost_usd=payload.max_cost_usd,
                 turn_delay_seconds=payload.turn_delay_seconds,
                 pause_after_round=payload.pause_after_round,
+                start_paused=payload.start_paused,
+                initial_agent_briefings=payload.initial_agent_briefings,
                 agent_models=payload.agent_models,
                 sandbox_env=payload.sandbox_env,
+                execution_mode=payload.execution_mode,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -527,6 +681,92 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
         return full
 
+    @app.get("/api/experiments/{exp_id}/memory")
+    async def get_experiment_memory(
+        exp_id: str,
+        agent: Optional[str] = Query(default=None),
+        include_context: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        if not db.get_experiment(exp_id):
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        snapshots = db.get_turn_snapshots(
+            exp_id,
+            agent_name=agent,
+            include_context=include_context,
+        )
+        return {"snapshots": snapshots}
+
+    @app.get("/api/experiments/{exp_id}/memory/{snapshot_id}")
+    async def get_experiment_memory_snapshot(exp_id: str, snapshot_id: int) -> dict[str, Any]:
+        if not db.get_experiment(exp_id):
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        snap = db.get_turn_snapshot(exp_id, snapshot_id)
+        if not snap:
+            raise HTTPException(status_code=404, detail="Gedächtnis-Snapshot nicht gefunden.")
+        return {"snapshot": snap}
+
+    @app.get("/api/experiments/{exp_id}/network")
+    async def get_experiment_network(
+        exp_id: str,
+        max_round: Optional[int] = Query(default=None, ge=0),
+    ) -> dict[str, Any]:
+        full = manager.enrich_full(db.get_experiment_full(exp_id))
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        return _build_network_payload(full, max_round=max_round)
+
+    @app.get("/api/experiments/{exp_id}/report")
+    async def get_experiment_report(
+        exp_id: str,
+        fmt: str = Query(default="json", alias="format"),
+    ):
+        full = manager.enrich_full(db.get_experiment_full(exp_id))
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        report = build_experiment_report(full)
+        norm_fmt = fmt.lower()
+        if norm_fmt == "html":
+            short_id = exp_id[:8]
+            html_doc = render_experiment_report_html(full, report, _safe_markdown_to_html)
+            return PlainTextResponse(
+                content=html_doc,
+                media_type="text/html; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="bericht-{short_id}.html"'},
+            )
+        if norm_fmt == "json":
+            return JSONResponse(content=report)
+        raise HTTPException(status_code=400, detail="Format muss 'json' oder 'html' sein.")
+
+    @app.post("/api/experiments/{exp_id}/report/ai-analysis")
+    async def generate_experiment_ai_analysis(
+        exp_id: str,
+        payload: GenerateAnalysisRequest,
+    ) -> dict[str, Any]:
+        exp = db.get_experiment(exp_id)
+        if not exp:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        if manager.get_active_experiment_id() == exp_id or exp["status"] == "running":
+            raise HTTPException(
+                status_code=409,
+                detail="Tiefenanalyse ist erst nach Abschluss oder Stopp verfügbar.",
+            )
+        allow_live = (
+            exp.get("mode") == "live"
+            and bool(settings.live_mode_allowed)
+            and not bool(exp.get("cost_missing"))
+            and float(exp.get("total_cost_usd") or 0.0) < float(exp.get("max_cost_usd") or 0.0)
+        )
+        analysis = await manager.run_experiment_analysis(
+            exp_id,
+            language=payload.language,
+            model_override=payload.model,
+            allow_live_llm=allow_live,
+        )
+        full = manager.enrich_full(db.get_experiment_full(exp_id))
+        assert full is not None
+        report = build_experiment_report(full)
+        return {"ai_analysis": analysis, "report": report}
+
     @app.post("/api/experiments/{exp_id}/pause")
     async def pause_experiment(exp_id: str) -> dict[str, Any]:
         full = await manager.pause_experiment(exp_id)
@@ -540,6 +780,37 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         if not full:
             raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
         return full
+
+    @app.post("/api/experiments/{exp_id}/step")
+    async def step_experiment(exp_id: str, payload: StepExperimentRequest) -> dict[str, Any]:
+        try:
+            full = await manager.step_experiment(exp_id, mode=payload.mode, agent_name=payload.agent_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        return full
+
+    @app.patch("/api/experiments/{exp_id}")
+    async def update_experiment(exp_id: str, payload: UpdateExperimentRequest) -> dict[str, Any]:
+        exp = db.get_experiment(exp_id)
+        if not exp:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        updates: dict[str, Any] = {}
+        if payload.title is not None:
+            clean_title = payload.title.strip()
+            if not clean_title:
+                raise HTTPException(status_code=400, detail="Titel darf nicht leer sein.")
+            updates["title"] = clean_title
+        if payload.is_favorite is not None:
+            updates["is_favorite"] = bool(payload.is_favorite)
+        if payload.is_archived is not None:
+            updates["is_archived"] = bool(payload.is_archived)
+        if not updates:
+            raise HTTPException(status_code=400, detail="Keine Änderungen angegeben.")
+        updated = db.update_experiment(exp_id, **updates)
+        assert updated is not None
+        return {"experiment": manager.enrich_experiment(updated)}
 
     @app.post("/api/experiments/{exp_id}/continue")
     async def continue_experiment(exp_id: str, payload: ContinueExperimentRequest) -> dict[str, Any]:
@@ -565,6 +836,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             full = await manager.continue_experiment(
                 exp_id,
                 extra_calls=payload.extra_calls,
+                extra_rounds=payload.extra_rounds,
                 extra_duration_seconds=payload.extra_duration_seconds,
                 human_message=payload.human_message,
                 recipient=payload.recipient,

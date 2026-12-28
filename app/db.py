@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 import sqlite3
 import threading
 import uuid
@@ -12,6 +14,40 @@ from app.config import AGENT_COLORS
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _normalize_note_lines(text: str) -> list[tuple[str, str]]:
+    """Return order-preserving deduplicated (compare_key, display_text) pairs."""
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        cleaned = re.sub(r"^[-*•]\s+", "", stripped).strip()
+        key = re.sub(r"\s+", " ", cleaned).lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append((key, cleaned))
+    return out
+
+
+def compute_notes_diff(before: str, after: str) -> dict[str, Any]:
+    """Compute line-level added/removed items between two working_notes snapshots."""
+    b_pairs = _normalize_note_lines(before)
+    a_pairs = _normalize_note_lines(after)
+    b_keys = {k for k, _ in b_pairs}
+    a_keys = {k for k, _ in a_pairs}
+    added = [disp for k, disp in a_pairs if k not in b_keys]
+    removed = [disp for k, disp in b_pairs if k not in a_keys]
+    unchanged_count = sum(1 for k, _ in a_pairs if k in b_keys)
+    return {
+        "added": added,
+        "removed": removed,
+        "unchanged_count": unchanged_count,
+        "changed": bool(added or removed),
+    }
 
 
 class Database:
@@ -128,10 +164,27 @@ class Database:
                         UNIQUE (experiment_id, section_key)
                     );
 
+                    CREATE TABLE IF NOT EXISTS agent_turn_snapshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        experiment_id TEXT NOT NULL,
+                        agent_name TEXT NOT NULL,
+                        round_num INTEGER NOT NULL,
+                        turn_num INTEGER NOT NULL,
+                        working_notes_before TEXT NOT NULL DEFAULT '',
+                        working_notes_after TEXT NOT NULL DEFAULT '',
+                        status_note TEXT NOT NULL DEFAULT '',
+                        visible_message_count INTEGER NOT NULL DEFAULT 0,
+                        document_section_count INTEGER NOT NULL DEFAULT 0,
+                        context_summary_json TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY (experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
+                    );
+
                     CREATE INDEX IF NOT EXISTS idx_messages_exp ON messages(experiment_id, id);
                     CREATE INDEX IF NOT EXISTS idx_calls_exp ON model_calls(experiment_id, id);
                     CREATE INDEX IF NOT EXISTS idx_agents_exp ON agents(experiment_id, name);
                     CREATE INDEX IF NOT EXISTS idx_doc_sections_exp ON document_sections(experiment_id, order_index, id);
+                    CREATE INDEX IF NOT EXISTS idx_turn_snapshots_exp ON agent_turn_snapshots(experiment_id, agent_name, id);
                     """
                 )
                 # Safe additive migrations for existing databases
@@ -144,6 +197,14 @@ class Database:
                     conn.execute("ALTER TABLE experiments ADD COLUMN sandbox_env TEXT NOT NULL DEFAULT 'none'")
                 if "sandbox_state" not in cols:
                     conn.execute("ALTER TABLE experiments ADD COLUMN sandbox_state TEXT NOT NULL DEFAULT ''")
+                if "next_agent_index" not in cols:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN next_agent_index INTEGER NOT NULL DEFAULT 0")
+                if "is_favorite" not in cols:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
+                if "is_archived" not in cols:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+                if "ai_report_json" not in cols:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN ai_report_json TEXT NOT NULL DEFAULT ''")
                 agent_cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
                 if "model" not in agent_cols:
                     conn.execute("ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT ''")
@@ -158,6 +219,19 @@ class Database:
         d["turn_delay_seconds"] = float(d.get("turn_delay_seconds", 0.0) or 0.0)
         d["sandbox_env"] = str(d.get("sandbox_env") or "none")
         d["sandbox_state"] = str(d.get("sandbox_state") or "")
+        d["next_agent_index"] = int(d.get("next_agent_index", 0) or 0)
+        d["is_favorite"] = bool(d.get("is_favorite", 0))
+        d["is_archived"] = bool(d.get("is_archived", 0))
+        raw_ai = str(d.get("ai_report_json") or "")
+        d["ai_report_json"] = raw_ai
+        if raw_ai:
+            try:
+                parsed_ai = json.loads(raw_ai)
+                d["ai_report"] = parsed_ai if isinstance(parsed_ai, dict) else None
+            except Exception:
+                d["ai_report"] = None
+        else:
+            d["ai_report"] = None
         return d
 
     def reconcile_interrupted_experiments(self) -> int:
@@ -553,12 +627,14 @@ class Database:
             "messages": self.get_messages(exp_id),
             "model_calls": self.get_model_calls(exp_id),
             "document_sections": self.get_document_sections(exp_id),
+            "memory_snapshots": self.get_turn_snapshots(exp_id, include_context=False),
         }
 
     def update_experiment(self, exp_id: str, **fields: Any) -> Optional[dict[str, Any]]:
         if not fields:
             return self.get_experiment(exp_id)
         allowed = {
+            "title",
             "status",
             "stop_reason",
             "error_message",
@@ -571,12 +647,26 @@ class Database:
             "total_cost_usd",
             "cost_missing",
             "current_round",
+            "next_agent_index",
+            "is_favorite",
+            "is_archived",
             "active_agent",
             "started_at",
             "ended_at",
             "sandbox_state",
+            "ai_report_json",
         }
-        filtered = {k: (int(v) if k == "cost_missing" else v) for k, v in fields.items() if k in allowed}
+        bool_fields = {"cost_missing", "is_favorite", "is_archived"}
+        filtered: dict[str, Any] = {}
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            if k in bool_fields:
+                filtered[k] = int(bool(v))
+            elif k == "title":
+                filtered[k] = str(v).strip()
+            else:
+                filtered[k] = v
         if not filtered:
             return self.get_experiment(exp_id)
         assignments = ", ".join(f"{k} = ?" for k in filtered)
@@ -715,6 +805,117 @@ class Database:
                 row = conn.execute("SELECT * FROM model_calls WHERE id = ?", (call_id,)).fetchone()
                 conn.commit()
                 return dict(row)
+            finally:
+                conn.close()
+
+    def _row_to_snapshot(self, row: sqlite3.Row, include_context: bool = False) -> dict[str, Any]:
+        raw = dict(row)
+        before = str(raw.get("working_notes_before") or "")
+        after = str(raw.get("working_notes_after") or "")
+        ctx_raw = raw.pop("context_summary_json", "{}")
+        raw["diff"] = compute_notes_diff(before, after)
+        if include_context:
+            try:
+                parsed = json.loads(ctx_raw or "{}")
+                raw["context_summary"] = parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                raw["context_summary"] = {}
+        return raw
+
+    def add_turn_snapshot(
+        self,
+        *,
+        experiment_id: str,
+        agent_name: str,
+        round_num: int,
+        turn_num: int,
+        working_notes_before: str,
+        working_notes_after: str,
+        status_note: str,
+        visible_message_count: int,
+        document_section_count: int,
+        context_summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        ctx_json = json.dumps(context_summary or {}, ensure_ascii=False)
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    """
+                    INSERT INTO agent_turn_snapshots (
+                        experiment_id, agent_name, round_num, turn_num,
+                        working_notes_before, working_notes_after, status_note,
+                        visible_message_count, document_section_count,
+                        context_summary_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        experiment_id,
+                        agent_name,
+                        int(round_num),
+                        int(turn_num),
+                        (working_notes_before or "")[:8000],
+                        (working_notes_after or "")[:8000],
+                        (status_note or "")[:200],
+                        int(visible_message_count),
+                        int(document_section_count),
+                        ctx_json,
+                        now,
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT * FROM agent_turn_snapshots WHERE id = ?",
+                    (cur.lastrowid,),
+                ).fetchone()
+                conn.commit()
+                return self._row_to_snapshot(row, include_context=False)
+            finally:
+                conn.close()
+
+    def get_turn_snapshots(
+        self,
+        exp_id: str,
+        agent_name: Optional[str] = None,
+        include_context: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                if agent_name:
+                    rows = conn.execute(
+                        """
+                        SELECT * FROM agent_turn_snapshots
+                        WHERE experiment_id = ? AND agent_name = ?
+                        ORDER BY id ASC
+                        """,
+                        (exp_id, agent_name),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """
+                        SELECT * FROM agent_turn_snapshots
+                        WHERE experiment_id = ?
+                        ORDER BY id ASC
+                        """,
+                        (exp_id,),
+                    ).fetchall()
+                return [self._row_to_snapshot(r, include_context=include_context) for r in rows]
+            finally:
+                conn.close()
+
+    def get_turn_snapshot(self, exp_id: str, snapshot_id: int) -> Optional[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT * FROM agent_turn_snapshots
+                    WHERE experiment_id = ? AND id = ?
+                    """,
+                    (exp_id, int(snapshot_id)),
+                ).fetchone()
+                return self._row_to_snapshot(row, include_context=True) if row else None
             finally:
                 conn.close()
 

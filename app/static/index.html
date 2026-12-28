@@ -1,280 +1,479 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en" data-theme="dark" data-density="comfortable">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Multi-Agenten-Labor</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261226-balance" />
+  <title>AgentLab — Multi-Agent Lab</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261228-v3-i18n" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">◈</div>
-      <div>
-        <h1>Multi-Agenten-Labor</h1>
-        <p class="brand-sub">Experimentelle Beobachtung emergenter Zusammenarbeit · Text-only · Lokal isoliert</p>
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark" data-icon="logo" data-icon-size="18"></span>
+        <span class="brand-name">AgentLab</span>
       </div>
+      <nav class="main-nav" aria-label="Main navigation">
+        <button class="nav-tab" data-view-tab="overview" type="button">
+          <span data-icon="grid" data-icon-size="14"></span>
+          <span data-i18n="nav.overview">Overview</span>
+        </button>
+        <button class="nav-tab" data-view-tab="create" type="button">
+          <span data-icon="plus" data-icon-size="14"></span>
+          <span data-i18n="nav.create">New Experiment</span>
+        </button>
+        <button class="nav-tab active" data-view-tab="live" type="button">
+          <span data-icon="activity" data-icon-size="14"></span>
+          <span data-i18n="nav.live">Live Lab</span>
+        </button>
+        <button class="nav-tab" data-view-tab="document" type="button">
+          <span data-icon="fileText" data-icon-size="14"></span>
+          <span data-i18n="nav.document">Report &amp; Document</span>
+        </button>
+      </nav>
     </div>
-    <div class="topbar-actions">
-      <button id="key-balance-badge" class="balance-badge hidden" type="button" title="Klicken zum Aktualisieren (kostenloser OpenRouter-Status)"></button>
-      <span id="mode-indicator" class="mode-badge mode-demo">OFFLINE-DEMOMODUS — kostenlos</span>
-      <button id="btn-new-exp" class="btn btn-secondary" type="button">Standard-Experiment laden</button>
+
+    <div class="topbar-right">
+      <button id="key-balance-badge" class="balance-pill hidden" type="button" title="OpenRouter key balance (click to refresh)"></button>
+      <span id="mode-indicator" class="mode-badge mode-demo" data-i18n="nav.modeDemo">OFFLINE DEMO</span>
+      <button id="btn-lang-toggle" class="lang-btn" type="button" title="Switch language (EN / DE)">EN</button>
+      <button id="btn-density-toggle" class="icon-btn" type="button" data-i18n-title="nav.densityTitle" title="Toggle information density" data-icon="sliders" data-icon-size="15"></button>
+      <button id="btn-theme-toggle" class="icon-btn" type="button" title="Light / dark theme"></button>
     </div>
   </header>
 
-  <main class="layout">
-    <aside class="sidebar">
-      <section class="card control-card">
-        <div class="card-header">
-          <h2>Experiment-Steuerung</h2>
+  <main class="app-main">
+    <!-- ==================== VIEW 1: OVERVIEW ==================== -->
+    <section id="view-overview" class="view-panel hidden">
+      <div class="page-container">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" data-i18n="ov.title">Experiments</h1>
+            <p class="page-sub" data-i18n="ov.sub">Manage saved runs, favorites, and archive.</p>
+          </div>
+          <button id="btn-overview-new" class="btn btn-primary" type="button">
+            <span data-icon="plus" data-icon-size="15"></span>
+            <span data-i18n="ov.newBtn">New Experiment</span>
+          </button>
         </div>
 
-        <form id="experiment-form" class="form-grid" novalidate>
-          <div class="field">
-            <label for="exp-mode">Modus</label>
-            <div class="mode-toggle" role="radiogroup" aria-label="Ausführungsmodus">
-              <label class="radio-pill">
-                <input type="radio" name="mode" id="mode-demo" value="demo" checked />
-                <span>Offline-Demo</span>
+        <div id="overview-kpis" class="kpi-grid"></div>
+
+        <div class="overview-toolbar">
+          <div class="search-field">
+            <span class="search-icon" data-icon="search" data-icon-size="15"></span>
+            <input id="overview-search" class="input" type="search" data-i18n-placeholder="ov.searchPh" placeholder="Search title, prompt, or model…" />
+          </div>
+          <div class="segmented" role="tablist" aria-label="Experiment filter">
+            <button class="seg-btn active" data-overview-filter="all" type="button" data-i18n="ov.filterAll">All</button>
+            <button class="seg-btn" data-overview-filter="favorites" type="button" data-i18n="ov.filterFav">Favorites</button>
+            <button class="seg-btn" data-overview-filter="archived" type="button" data-i18n="ov.filterArch">Archive</button>
+          </div>
+        </div>
+
+        <div id="overview-list" class="exp-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: CREATE ==================== -->
+    <section id="view-create" class="view-panel hidden">
+      <div class="page-container page-narrow">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title" data-i18n="cr.title">New Experiment</h1>
+            <p class="page-sub" data-i18n="cr.sub">Pick a scenario, configure models and budgets, and launch.</p>
+          </div>
+          <button id="btn-reset-default" class="btn btn-secondary btn-sm" type="button" data-i18n="cr.loadDefault">Load default</button>
+        </div>
+
+        <form id="experiment-form" class="create-layout" novalidate>
+          <div class="surface-block">
+            <div class="block-head">
+              <h2 data-i18n="cr.scenario">Scenario</h2>
+              <select id="exp-preset" class="input input-sm input-inline" aria-label="Preset"></select>
+            </div>
+            <div id="preset-cards" class="preset-grid"></div>
+          </div>
+
+          <div class="surface-block">
+            <h2 data-i18n="cr.promptSection">Prompt &amp; Environment</h2>
+            <div class="form-stack">
+              <div class="field">
+                <label class="field-label" for="exp-title" data-i18n="cr.fieldTitle">Title</label>
+                <input id="exp-title" class="input" type="text" maxlength="200" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-prompt" data-i18n="cr.fieldPrompt">Experiment prompt</label>
+                <textarea id="exp-prompt" class="input textarea" rows="5" maxlength="6000" required></textarea>
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-sandbox-env" data-i18n="cr.fieldSandbox">Environment &amp; tools</label>
+                <select id="exp-sandbox-env" class="input">
+                  <option value="none">Off (text only – default)</option>
+                </select>
+                <p id="sandbox-env-hint" class="field-hint"></p>
+              </div>
+              <details id="briefings-details" class="briefings-details">
+                <summary class="briefings-summary">
+                  <span data-i18n="cr.briefingsSummary">Secret start briefings per agent (optional)</span>
+                  <span id="briefings-count-pill" class="count-pill">0 active</span>
+                </summary>
+                <p class="field-hint mt-2" data-i18n="cr.briefingsHint">Each filled box is delivered before Round 1 as a secret direct message ("Human → Agent-X") — other agents cannot see it.</p>
+                <div id="agent-briefings-wrap" class="briefings-grid mt-2"></div>
+              </details>
+            </div>
+          </div>
+
+          <div class="surface-block">
+            <div class="block-head">
+              <h2 data-i18n="cr.modeModels">Mode &amp; Models</h2>
+              <button id="btn-fill-mix" class="btn-link" type="button" data-i18n="cr.fillMix">Budget Mix</button>
+            </div>
+
+            <div class="form-stack">
+              <div class="mode-toggle" role="radiogroup" aria-label="Execution mode">
+                <label class="radio-pill">
+                  <input type="radio" name="mode" id="mode-demo" value="demo" checked />
+                  <span data-i18n="cr.modeDemoLabel">Offline Demo (free)</span>
+                </label>
+                <label class="radio-pill" id="live-pill">
+                  <input type="radio" name="mode" id="mode-live" value="live" />
+                  <span data-i18n="cr.modeLiveLabel">Live (OpenRouter)</span>
+                </label>
+              </div>
+              <p id="live-status-hint" class="field-hint"></p>
+
+              <div id="live-ack-box" class="alert alert-warning hidden">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="ack-live-cost" />
+                  <span data-i18n="cr.liveAck">I confirm: Separate OpenRouter key with a hard credit cap (max USD 2, no auto-reset). In-flight requests may still be billed.</span>
+                </label>
+              </div>
+
+              <label class="checkbox-row">
+                <input type="checkbox" id="exp-per-agent-toggle" />
+                <span data-i18n="cr.perAgentToggle">Different model per agent (Mix team)</span>
               </label>
-              <label class="radio-pill" id="live-pill">
-                <input type="radio" name="mode" id="mode-live" value="live" />
-                <span>Live (OpenRouter)</span>
-              </label>
+
+              <div id="single-model-wrap" class="field">
+                <label class="field-label" for="exp-model" data-i18n="cr.modelId">Model ID</label>
+                <input id="exp-model" class="input mono" type="text" list="preset-models" maxlength="150" required />
+                <div id="single-model-price" class="field-hint"></div>
+              </div>
+              <div id="per-agent-models-wrap" class="per-agent-grid hidden"></div>
+              <datalist id="preset-models"></datalist>
             </div>
-            <p id="live-status-hint" class="field-hint"></p>
           </div>
 
-          <div id="live-ack-box" class="alert alert-warning hidden">
-            <label class="checkbox-row">
-              <input type="checkbox" id="ack-live-cost" />
-              <span>
-                Ich bestätige: Separater OpenRouter-Key mit festem Kreditlimit (max. USD 2, ohne automatischen Reset). Bereits laufende Anfragen können noch abgerechnet werden.
-              </span>
+          <div class="surface-block">
+            <h2 data-i18n="cr.limitsTempo">Limits &amp; Pacing</h2>
+            <div class="field mb-3">
+              <label class="field-label" for="exp-execution-mode" data-i18n="cr.execMode">Execution mode (turn order)</label>
+              <select id="exp-execution-mode" class="input">
+                <option value="sequential">Classic (A → B → C → D)</option>
+              </select>
+              <p id="execution-mode-hint" class="field-hint"></p>
+            </div>
+            <div class="grid-3">
+              <div class="field">
+                <label class="field-label" for="exp-agents" data-i18n="cr.agents">Agents</label>
+                <input id="exp-agents" class="input mono" type="number" min="2" max="8" value="4" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-calls" data-i18n="cr.maxCalls">Max calls</label>
+                <input id="exp-calls" class="input mono" type="number" min="1" max="40" value="12" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-cost" data-i18n="cr.costCap">Cost limit (USD)</label>
+                <input id="exp-cost" class="input mono" type="number" min="0.01" max="2.00" step="0.01" value="2.00" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-duration" data-i18n="cr.duration">Max runtime (sec)</label>
+                <input id="exp-duration" class="input mono" type="number" min="10" max="1800" value="180" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-tokens" data-i18n="cr.maxTokens">Max output tokens</label>
+                <input id="exp-tokens" class="input mono" type="number" min="100" max="4500" value="2800" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="exp-turn-delay" data-i18n="cr.turnDelay">Delay / turn (sec)</label>
+                <input id="exp-turn-delay" class="input mono" type="number" min="0" max="30" step="0.5" value="0" />
+              </div>
+            </div>
+            <label class="checkbox-row mt-3">
+              <input type="checkbox" id="exp-pause-round" />
+              <span data-i18n="cr.pauseAfterRound">Automatically pause after each round</span>
             </label>
-          </div>
-
-          <div class="field">
-            <label for="exp-preset">Vorlage wählen</label>
-            <select id="exp-preset"></select>
-          </div>
-
-          <div class="field">
-            <label for="exp-sandbox-env">Umgebung &amp; Werkzeuge (Sandbox / Web-Recherche)</label>
-            <select id="exp-sandbox-env">
-              <option value="none">Aus (nur Text – Standard)</option>
-            </select>
-            <p id="sandbox-env-hint" class="field-hint">100 % simulierte Spielwelt in Python — kein echter Server- oder Netzzugriff.</p>
-          </div>
-
-          <div class="field">
-            <label for="exp-title">Titel</label>
-            <input id="exp-title" type="text" maxlength="200" required />
-          </div>
-
-          <div class="field">
-            <label for="exp-prompt">Experimentauftrag</label>
-            <textarea id="exp-prompt" rows="5" maxlength="6000" required></textarea>
-          </div>
-
-          <div class="field">
-            <div class="model-label-row">
-              <label for="exp-model">Modell-ID</label>
-              <button id="btn-fill-mix" class="btn-link" type="button" title="Verschiedene günstige Anbieter automatisch zuweisen">Günstiger Mix</button>
-            </div>
-            <label class="checkbox-row tempo-check">
-              <input type="checkbox" id="exp-per-agent-toggle" />
-              <span>Verschiedene Modelle pro Agent (Mix-Team)</span>
+            <label class="checkbox-row mt-2">
+              <input type="checkbox" id="exp-start-paused" />
+              <span data-i18n="cr.startPaused">Start paused (wait for "Resume" or "+1 Turn")</span>
             </label>
-            <div id="single-model-wrap">
-              <input id="exp-model" type="text" list="preset-models" maxlength="150" required />
-              <div id="single-model-price" class="field-hint price-hint"></div>
-            </div>
-            <div id="per-agent-models-wrap" class="per-agent-models hidden"></div>
-            <datalist id="preset-models"></datalist>
+            <p id="hard-limit-hint" class="field-hint mt-2"></p>
           </div>
 
-          <div class="row-2">
-            <div class="field">
-              <label for="exp-agents">Agenten</label>
-              <input id="exp-agents" type="number" min="2" max="8" value="4" required />
+          <div class="create-submit-bar">
+            <div id="cost-estimate-box" class="cost-estimate est-ok" role="status">
+              Offline Demo: <strong>$0.00</strong> (free)
             </div>
-            <div class="field">
-              <label for="exp-calls">Max. Aufrufe</label>
-              <input id="exp-calls" type="number" min="1" max="40" value="12" required />
-            </div>
-          </div>
-
-          <div class="row-2">
-            <div class="field">
-              <label for="exp-duration">Laufzeit (Sek.)</label>
-              <input id="exp-duration" type="number" min="10" max="1800" value="180" required />
-            </div>
-            <div class="field">
-              <label for="exp-tokens">Max. Ausgabetokens</label>
-              <input id="exp-tokens" type="number" min="100" max="4500" value="2800" required />
-            </div>
-          </div>
-
-          <div class="row-2">
-            <div class="field">
-              <label for="exp-cost">Kostenschwelle (USD)</label>
-              <input id="exp-cost" type="number" min="0.01" max="2.00" step="0.01" value="2.00" required />
-            </div>
-            <div class="field">
-              <label for="exp-turn-delay">Pause / Zug (Sek.)</label>
-              <input id="exp-turn-delay" type="number" min="0" max="30" step="0.5" value="0" />
-            </div>
-          </div>
-          <label class="checkbox-row tempo-check">
-            <input type="checkbox" id="exp-pause-round" />
-            <span>Nach jeder Runde automatisch pausieren (ideal zum Mitlesen &amp; Mitreden)</span>
-          </label>
-          <p id="hard-limit-hint" class="field-hint"></p>
-
-          <div id="cost-estimate-box" class="cost-estimate est-ok" role="status">
-            Offline-Demo: <strong>$0.00</strong> (kostenlos)
-          </div>
-
-          <div id="form-error" class="alert alert-danger hidden" role="alert"></div>
-
-          <div class="button-row">
-            <button id="btn-start" class="btn btn-primary" type="submit">Starten</button>
-            <button id="btn-stop" class="btn btn-danger" type="button" disabled>Stoppen</button>
+            <div id="form-error" class="alert alert-danger hidden" role="alert"></div>
+            <button id="btn-start" class="btn btn-primary btn-lg" type="submit">
+              <span data-icon="play" data-icon-size="15"></span>
+              <span data-i18n="cr.startBtn">Start Experiment</span>
+            </button>
           </div>
         </form>
-      </section>
+      </div>
+    </section>
 
-      <section class="card history-card">
-        <div class="card-header">
-          <h2>Verlauf</h2>
-          <span id="history-count" class="count-pill">0</span>
-        </div>
-        <div id="history-list" class="history-list">
-          <p class="empty-state">Noch keine gespeicherten Experimente.</p>
-        </div>
-      </section>
-    </aside>
-
-    <section class="workspace">
-      <div class="card telemetry-card">
-        <div class="telemetry-head">
-          <div class="telemetry-title-wrap">
-            <h2 id="active-title">Kein Experiment ausgewählt</h2>
-            <div class="status-line">
-              <span id="active-status" class="status-badge status-idle">Bereit</span>
-              <span id="active-mode-pill" class="mini-badge hidden"></span>
-              <span id="active-model-pill" class="mini-badge hidden"></span>
-              <span id="active-sandbox-pill" class="mini-badge sandbox-pill hidden"></span>
+    <!-- ==================== VIEW 3: LIVE LAB ==================== -->
+    <section id="view-live" class="view-panel">
+      <div class="live-header">
+        <div class="live-header-top">
+          <div class="live-title-group">
+            <div class="live-title-row">
+              <h1 id="active-title" class="live-title" data-i18n="lv.noExp">No experiment selected</h1>
+              <span id="active-status" class="status-badge status-idle" data-i18n="lv.ready">Ready</span>
+              <span id="active-mode-pill" class="tag hidden"></span>
+              <span id="active-exec-pill" class="tag tag-subtle hidden"></span>
+              <span id="active-model-pill" class="tag tag-subtle mono hidden"></span>
+              <span id="active-sandbox-pill" class="tag tag-subtle hidden"></span>
+            </div>
+            <div class="live-progress-row">
+              <span id="round-progress-text" class="progress-text">Round 0</span>
+              <div class="progress-track" aria-hidden="true">
+                <div id="round-progress-fill" class="progress-fill" style="width: 0%"></div>
+              </div>
+              <span id="sse-status" class="sse-pill sse-idle"><span class="sse-dot"></span><span>Ready</span></span>
             </div>
           </div>
-          <div class="export-actions">
-            <button id="btn-live-pause" class="btn btn-warning btn-sm" type="button" disabled>⏸ Pause</button>
-            <button id="btn-live-resume" class="btn btn-success btn-sm hidden" type="button">▶ Weiter</button>
-            <button id="btn-live-continue" class="btn btn-success btn-sm hidden" type="button">▶ +1 Runde</button>
-            <button id="btn-live-stop" class="btn btn-danger btn-sm" type="button" disabled>⏹ Stopp</button>
-            <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button" disabled>Export JSON</button>
-            <button id="btn-export-md" class="btn btn-secondary btn-sm" type="button" disabled>Export Markdown</button>
+
+          <div class="live-controls">
+            <div class="compact-metrics">
+              <div class="cm-item" title="Runtime">
+                <span data-icon="clock" data-icon-size="13"></span>
+                <span id="metric-runtime" class="mono">00:00</span>
+                <span id="metric-runtime-limit" class="cm-sub mono">/ —</span>
+              </div>
+              <div class="cm-item" title="Model calls">
+                <span class="cm-label" data-i18n="lv.calls">Calls</span>
+                <span id="metric-calls" class="mono">0 / 0</span>
+              </div>
+              <div class="cm-item" title="Tokens">
+                <span class="cm-label" data-i18n="lv.tok">Tok</span>
+                <span id="metric-tokens" class="mono">0</span>
+              </div>
+              <div id="metric-cost-box" class="cm-item cm-cost" title="Reported cost">
+                <span id="metric-cost" class="mono">$0.0000</span>
+              </div>
+            </div>
+
+            <div class="control-buttons">
+              <button id="btn-live-pause" class="btn btn-warning btn-sm" type="button" disabled>
+                <span data-icon="pause" data-icon-size="13"></span><span data-i18n="lv.pause">Pause</span>
+              </button>
+              <button id="btn-live-resume" class="btn btn-success btn-sm hidden" type="button">
+                <span data-icon="play" data-icon-size="13"></span><span data-i18n="lv.resume">Resume</span>
+              </button>
+              <button id="btn-step-turn" class="btn btn-secondary btn-sm hidden" type="button">
+                <span data-icon="stepForward" data-icon-size="13"></span><span data-i18n="lv.stepTurn">+1 Turn</span>
+              </button>
+              <button id="btn-step-round" class="btn btn-secondary btn-sm hidden" type="button">
+                <span data-icon="skipForward" data-icon-size="13"></span><span data-i18n="lv.stepRound">+1 Round</span>
+              </button>
+              <button id="btn-live-continue" class="btn btn-success btn-sm hidden" type="button">
+                <span data-icon="play" data-icon-size="13"></span><span data-i18n="lv.stepRound">+1 Round</span>
+              </button>
+              <button id="btn-live-report" class="btn btn-secondary btn-sm hidden" type="button">
+                <span data-icon="fileText" data-icon-size="13"></span><span data-i18n="lv.report">Report</span>
+              </button>
+              <button id="btn-live-stop" class="btn btn-danger btn-sm" type="button" disabled>
+                <span data-icon="stop" data-icon-size="13"></span><span data-i18n="lv.stop">Stop</span>
+              </button>
+            </div>
+
+            <div class="layout-toggles">
+              <button id="btn-toggle-left" class="icon-btn active" type="button" data-i18n-title="lv.leftTitle" title="Toggle agent sidebar ([)" data-icon="panelLeft" data-icon-size="15"></button>
+              <button id="btn-toggle-doc-split" class="icon-btn" type="button" data-i18n-title="lv.splitTitle" title="Toggle split document view" data-icon="columns" data-icon-size="15"></button>
+              <button id="btn-toggle-right" class="icon-btn active" type="button" data-i18n-title="lv.rightTitle" title="Toggle inspector (])" data-icon="panelRight" data-icon-size="15"></button>
+              <button id="btn-toggle-focus" class="icon-btn" type="button" data-i18n-title="lv.focusTitle" title="Focus mode (F)"></button>
+            </div>
           </div>
         </div>
 
-        <div id="pause-banner" class="alert alert-warning pause-banner hidden" role="status"></div>
+        <div id="pause-banner" class="banner banner-warning hidden" role="status"></div>
         <div id="active-alert" class="alert hidden" role="alert"></div>
-
-        <div class="metrics-grid">
-          <div class="metric-box">
-            <span class="metric-label">Laufzeit</span>
-            <span id="metric-runtime" class="metric-value">00:00</span>
-            <span id="metric-runtime-limit" class="metric-sub">Limit: —</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-label">Modellaufrufe</span>
-            <span id="metric-calls" class="metric-value">0 / 0</span>
-            <span id="metric-round" class="metric-sub">Runde: 0</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-label">Tokens</span>
-            <span id="metric-tokens" class="metric-value">0</span>
-            <span id="metric-tokens-detail" class="metric-sub">In: 0 · Out: 0</span>
-          </div>
-          <div class="metric-box" id="metric-cost-box">
-            <span class="metric-label">Gemeldete Kosten</span>
-            <span id="metric-cost" class="metric-value">$0.0000</span>
-            <span id="metric-cost-limit" class="metric-sub">Schwelle: —</span>
-          </div>
-        </div>
       </div>
 
-      <section class="card document-card">
-        <div class="card-header">
-          <div class="doc-title-group">
-            <h2>Gemeinsames Dokument (Ergebnis)</h2>
-            <span id="doc-stats" class="count-pill">0 Abschnitte · 0 Wörter</span>
-          </div>
-          <div class="doc-actions">
-            <div class="filter-group" role="tablist" aria-label="Dokumentansicht">
-              <button class="filter-btn doc-view-btn active" data-doc-view="rendered" type="button">Lesbar</button>
-              <button class="filter-btn doc-view-btn" data-doc-view="raw" type="button">Markdown</button>
-            </div>
-            <button id="btn-copy-doc" class="btn btn-secondary btn-sm" type="button" disabled>📋 Kopieren</button>
-            <button id="btn-export-doc-md" class="btn btn-secondary btn-sm" type="button" disabled>Dokument (.md)</button>
-            <button id="btn-export-doc-html" class="btn btn-secondary btn-sm" type="button" disabled>Dokument (.html)</button>
-          </div>
-        </div>
-        <div id="document-view" class="document-view">
-          <p class="empty-state">Noch keine Abschnitte im Gemeinsamen Dokument. Sobald Agenten echte Inhalte schreiben, wächst hier das fertige Ergebnis live mit.</p>
-        </div>
-      </section>
-
-      <div class="dashboard-split">
-        <section class="card feed-card">
-          <div class="card-header">
-            <h2>Live-Nachrichtenverlauf</h2>
-            <div class="filter-group" role="tablist" aria-label="Nachrichtenfilter">
-              <button class="filter-btn active" data-filter="all" type="button">Alle</button>
-              <button class="filter-btn" data-filter="board" type="button">Brett</button>
-              <button class="filter-btn" data-filter="direct" type="button">Direkt</button>
-              <button class="filter-btn" data-filter="tool" type="button">Tools</button>
-              <button class="filter-btn" data-filter="human" type="button">Mensch</button>
-            </div>
-          </div>
-
-          <form id="human-message-form" class="human-form human-box">
-            <div class="human-box-title">
-              <span>💬 Als Mensch eingreifen</span>
-              <span class="human-box-hint">Dein Impuls fließt direkt in die nächsten Züge ein</span>
-            </div>
-            <label for="human-input" class="sr-only">Nachricht als Mensch</label>
-            <textarea id="human-input" rows="2" maxlength="4000" placeholder="Schreib hier eine Frage, Idee oder Aufgabe für die Gruppe (oder einen einzelnen Agenten)…" disabled></textarea>
-            <div class="human-form-top">
-              <label for="human-recipient" class="sr-only">Empfänger</label>
-              <select id="human-recipient" disabled>
-                <option value="">An: Alle (Nachrichtenbrett)</option>
-              </select>
-              <button id="btn-send-human" class="btn btn-success" type="submit" disabled>Senden</button>
-              <button id="btn-send-and-resume" class="btn btn-primary hidden" type="button">Senden &amp; Weiter</button>
-              <button id="btn-send-and-continue" class="btn btn-primary hidden" type="button">Senden &amp; +1 Runde</button>
-            </div>
-          </form>
-
-          <div id="messages-list" class="messages-list">
-            <p class="empty-state">Starten Sie ein Experiment oder wählen Sie eines aus dem Verlauf, um Beiträge zu beobachten.</p>
-          </div>
-        </section>
-
-        <section class="card agents-card">
-          <div class="card-header">
-            <h2>Agenten &amp; Arbeitsnotizen</h2>
+      <div id="live-shell" class="live-shell">
+        <aside class="live-left" aria-label="Agents">
+          <div class="pane-head">
+            <span class="pane-title" data-i18n="lv.agentsTitle">Agents</span>
             <span id="agents-count" class="count-pill">0</span>
           </div>
           <div id="agents-list" class="agents-list">
-            <p class="empty-state">Noch keine Agenten aktiv.</p>
+            <p class="empty-state" data-i18n="lv.noAgents">No agents active yet.</p>
           </div>
-        </section>
+        </aside>
+
+        <div class="live-center mode-feed" id="live-center">
+          <div class="network-pane" id="network-pane" aria-label="Communication network">
+            <div class="network-toolbar">
+              <div class="segmented segmented-sm" role="tablist" aria-label="Network lens">
+                <button class="seg-btn active" data-network-lens="all" type="button" data-i18n="net.all">All</button>
+                <button class="seg-btn" data-network-lens="direct" type="button" data-i18n="net.direct">Private only</button>
+                <button class="seg-btn" data-network-lens="work" type="button" data-i18n="net.work">Work &amp; Doc</button>
+              </div>
+              <div class="network-toolbar-right">
+                <select id="network-round-filter" class="input input-xs" aria-label="Round limit">
+                  <option value="">All rounds</option>
+                </select>
+                <button id="btn-network-replay" class="btn btn-secondary btn-sm" type="button">
+                  <span data-icon="zap" data-icon-size="13"></span><span data-i18n="net.pulses">Pulses</span>
+                </button>
+              </div>
+            </div>
+            <div id="network-canvas-wrap" class="network-canvas-wrap"></div>
+            <div class="network-legend">
+              <div class="legend-items">
+                <span class="legend-item"><span class="legend-line solid"></span><span data-i18n="net.legendBoard">Board</span></span>
+                <span class="legend-item"><span class="legend-line dashed"></span><span data-i18n="net.legendDirect">Private</span></span>
+                <span class="legend-item"><span class="legend-line doc"></span><span data-i18n="net.legendDoc">Document / Human</span></span>
+                <span class="legend-item"><span class="legend-line tool"></span><span data-i18n="net.legendTool">Tools</span></span>
+              </div>
+              <div class="legend-summary">
+                <span id="network-summary" class="mono"></span>
+                <span class="tag tag-subtle" data-i18n="net.measured">Measured (no AI inference)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="feed-pane" id="feed-pane">
+            <div class="feed-toolbar">
+              <div class="segmented segmented-sm" role="tablist" aria-label="Message filter">
+                <button class="seg-btn active" data-feed-filter="all" type="button" data-i18n="lv.filterAll">All</button>
+                <button class="seg-btn" data-feed-filter="board" type="button" data-i18n="lv.filterBoard">Board</button>
+                <button class="seg-btn" data-feed-filter="direct" type="button" data-i18n="lv.filterDirect">Private</button>
+                <button class="seg-btn" data-feed-filter="tool" type="button" data-i18n="lv.filterTool">Tools</button>
+                <button class="seg-btn" data-feed-filter="human" type="button" data-i18n="lv.filterHuman">Human</button>
+              </div>
+              <div class="feed-toolbar-right">
+                <select id="feed-agent-filter" class="input input-xs" aria-label="Filter by agent">
+                  <option value="">All agents</option>
+                </select>
+                <div class="search-field search-xs">
+                  <span class="search-icon" data-icon="search" data-icon-size="13"></span>
+                  <input id="feed-search" class="input input-xs" type="search" data-i18n-placeholder="lv.searchPh" placeholder="Filter…" />
+                </div>
+                <button id="btn-autoscroll-toggle" class="icon-btn icon-btn-sm active" type="button" data-i18n-title="lv.autoScrollTitle" title="Auto-scroll" data-icon="arrowDown" data-icon-size="14"></button>
+              </div>
+            </div>
+
+            <div class="messages-wrap">
+              <div id="messages-list" class="messages-list">
+                <div class="empty-state" data-i18n="lv.emptyFeed">Start an experiment or select one from Overview.</div>
+              </div>
+              <button id="unread-pill" class="unread-pill hidden" type="button"></button>
+            </div>
+
+            <form id="human-message-form" class="composer">
+              <textarea id="human-input" class="composer-input" rows="2" maxlength="4000" data-i18n-placeholder="lv.composerPh" placeholder="Write as Human — question, clue, or intervention…" disabled></textarea>
+              <div class="composer-bar">
+                <select id="human-recipient" class="input input-xs composer-recipient" aria-label="Recipient" disabled>
+                  <option value="">To all (Board)</option>
+                </select>
+                <div class="composer-actions">
+                  <button id="btn-send-and-resume" class="btn btn-primary btn-sm hidden" type="button" data-i18n="lv.sendResume">Send &amp; Resume</button>
+                  <button id="btn-send-and-continue" class="btn btn-primary btn-sm hidden" type="button" data-i18n="lv.sendContinue">Send &amp; +1 Round</button>
+                  <button id="btn-send-human" class="btn btn-success btn-sm" type="submit" disabled>
+                    <span data-icon="send" data-icon-size="13"></span>
+                    <span data-i18n="lv.send">Send</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <aside id="split-doc-pane" class="split-doc-pane" aria-label="Shared document split view">
+            <div class="pane-head">
+              <div>
+                <span class="pane-title" data-i18n="lv.docTitle">Document</span>
+                <span id="split-doc-stats" class="count-pill">0</span>
+              </div>
+              <button id="btn-close-split-doc" class="icon-btn icon-btn-xs" type="button" data-i18n-title="lv.close" aria-label="Close" data-icon="x" data-icon-size="14"></button>
+            </div>
+            <div id="split-doc-body" class="split-doc-body"></div>
+          </aside>
+        </div>
+
+        <aside class="live-right" aria-label="Inspector">
+          <div class="pane-head">
+            <span id="inspector-header-title" class="pane-title" data-i18n="ins.title">Inspector</span>
+            <button id="btn-close-inspector" class="icon-btn icon-btn-xs" type="button" data-i18n-title="lv.close" aria-label="Close" data-icon="x" data-icon-size="14"></button>
+          </div>
+          <div id="inspector-body" class="inspector-body"></div>
+        </aside>
+      </div>
+
+      <div class="live-subbar" role="tablist" aria-label="Live Lab view">
+        <button class="subbar-btn active" data-live-subview="feed" type="button">
+          <span data-icon="messageSquare" data-icon-size="13"></span><span data-i18n="lv.subFeed">Communication</span>
+        </button>
+        <button class="subbar-btn" data-live-subview="network" type="button">
+          <span data-icon="network" data-icon-size="13"></span><span data-i18n="lv.subNetwork">Network</span>
+        </button>
+        <button class="subbar-btn" data-live-subview="split-network" type="button">
+          <span data-icon="columns" data-icon-size="13"></span><span data-i18n="lv.subSplit">Split (Network + Feed)</span>
+        </button>
+        <span class="subbar-hint" data-i18n-html="lv.subHint">Shortcuts: <kbd>N</kbd> Network · <kbd>F</kbd> Focus · <kbd>Space</kbd> Pause</span>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: REPORT & DOCUMENT ==================== -->
+    <section id="view-document" class="view-panel hidden">
+      <div class="page-container">
+        <div class="page-head">
+          <div>
+            <h1 id="doc-page-title" class="page-title" data-i18n="nav.document">Report &amp; Document</h1>
+            <p class="page-sub"><span id="doc-stats">0 sections · 0 words</span></p>
+          </div>
+          <div class="doc-toolbar">
+            <div class="segmented segmented-sm" role="tablist" aria-label="Section">
+              <button class="seg-btn active" data-doc-subtab="report" type="button" data-i18n="doc.tabReport">Report</button>
+              <button class="seg-btn" data-doc-subtab="doc" type="button" data-i18n="doc.tabDoc">Document</button>
+            </div>
+            <button id="btn-export-report-html" class="btn btn-primary btn-sm" type="button" disabled>
+              <span data-icon="download" data-icon-size="13"></span><span data-i18n="doc.exportReport">Report .html</span>
+            </button>
+            <button id="btn-export-doc-md" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="doc.exportDocMd">Doc .md</button>
+            <button id="btn-export-doc-html" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="doc.exportDocHtml">Doc .html</button>
+            <button id="btn-export-md" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="doc.exportLogMd">Log .md</button>
+            <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button" disabled data-i18n="doc.exportJson">JSON</button>
+          </div>
+        </div>
+
+        <div id="report-panel">
+          <div id="report-content"></div>
+        </div>
+
+        <div id="doc-panel" class="hidden">
+          <div class="doc-sub-toolbar">
+            <div class="segmented segmented-sm" role="tablist" aria-label="Document view">
+              <button class="seg-btn doc-view-btn active" data-doc-view="rendered" type="button" data-i18n="doc.viewRendered">Rendered</button>
+              <button class="seg-btn doc-view-btn" data-doc-view="raw" type="button" data-i18n="doc.viewRaw">Markdown</button>
+            </div>
+            <button id="btn-copy-doc" class="btn btn-secondary btn-sm" type="button" disabled>
+              <span data-icon="copy" data-icon-size="13"></span><span data-i18n="doc.copy">Copy</span>
+            </button>
+          </div>
+          <div id="document-view" class="document-view mt-3"></div>
+        </div>
       </div>
     </section>
   </main>
 
-  <script src="/static/app.js?v=20261226-balance"></script>
+  <div id="modal-root" class="modal-root hidden"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/main.js?v=20261228-v3-i18n"></script>
 </body>
 </html>

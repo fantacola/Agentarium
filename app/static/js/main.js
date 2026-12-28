@@ -1,0 +1,504 @@
+import { SSEManager, apiFetch } from "./api.js";
+import { bindInspectorEvents, renderInspector } from "./components/inspector.js";
+import { showToast } from "./components/modals.js";
+import {
+  animateMessagePulse,
+  bindNetworkEvents,
+  clearNetworkAnimations,
+  renderNetwork,
+} from "./components/network.js";
+import { applyStaticTranslations, t } from "./i18n.js";
+import { icon } from "./icons.js";
+import { $, savePrefs, state } from "./state.js";
+import { bindCreateEvents, loadExperimentIntoForm, populateConfigUI, refreshLocalizedCreateControls } from "./views/create.js";
+import { bindDocumentEvents, renderDocumentView, setDocSubTab } from "./views/document.js";
+import {
+  appendMessageToFeed,
+  bindLiveEvents,
+  doPause,
+  doResume,
+  doStep,
+  jumpToMessage,
+  refreshAgentSelectionHighlight,
+  renderAgents,
+  renderMessagesFull,
+  renderRecipientAndAgentFilter,
+  renderSplitDocument,
+  renderSSEStatus,
+  renderTelemetry,
+  restoreComposerForCurrentExp,
+  updateRuntimeClock,
+  updateSingleAgentCard,
+} from "./views/live.js";
+import { bindOverviewEvents, renderOverview } from "./views/overview.js";
+
+function applyLayoutState() {
+  document.documentElement.setAttribute("data-theme", state.theme);
+  document.documentElement.setAttribute("data-density", state.density);
+  document.body.classList.toggle("focus-mode", state.focusMode);
+
+  const shell = $("live-shell");
+  if (shell) {
+    shell.classList.toggle("left-closed", !state.leftSidebarOpen);
+    shell.classList.toggle("right-closed", !state.inspectorOpen);
+    shell.classList.toggle("split-open", state.docSplitOpen);
+  }
+  const leftBtn = $("btn-toggle-left");
+  const rightBtn = $("btn-toggle-right");
+  const splitBtn = $("btn-toggle-doc-split");
+  const focusBtn = $("btn-toggle-focus");
+  const themeBtn = $("btn-theme-toggle");
+
+  if (leftBtn) leftBtn.classList.toggle("active", state.leftSidebarOpen);
+  if (rightBtn) rightBtn.classList.toggle("active", state.inspectorOpen);
+  if (splitBtn) splitBtn.classList.toggle("active", state.docSplitOpen);
+  if (focusBtn) {
+    focusBtn.innerHTML = icon(state.focusMode ? "minimize" : "maximize", 15);
+    focusBtn.classList.toggle("active", state.focusMode);
+  }
+  if (themeBtn) {
+    themeBtn.innerHTML = icon(state.theme === "light" ? "moon" : "sun", 15);
+    themeBtn.title = t(state.theme === "light" ? "nav.themeDark" : "nav.themeLight");
+  }
+
+  const center = $("live-center");
+  if (center) {
+    center.classList.remove("mode-feed", "mode-network", "mode-split-network");
+    center.classList.add(`mode-${state.liveSubView || "feed"}`);
+  }
+  document.querySelectorAll("[data-live-subview]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.liveSubview === state.liveSubView);
+  });
+}
+
+function setLiveSubView(subView) {
+  const valid = ["feed", "network", "split-network"];
+  state.liveSubView = valid.includes(subView) ? subView : "feed";
+  applyLayoutState();
+  if (state.liveSubView !== "feed") {
+    renderNetwork();
+  }
+}
+
+function setView(viewName) {
+  const valid = ["overview", "create", "live", "document"];
+  const target = valid.includes(viewName) ? viewName : "live";
+  state.activeView = target;
+
+  document.querySelectorAll("[data-view-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.viewTab === target);
+  });
+  document.querySelectorAll(".view-panel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.id !== `view-${target}`);
+  });
+  if (target === "overview") renderOverview();
+  if (target === "document") renderDocumentView();
+  if (target === "live") {
+    renderSplitDocument();
+    renderInspector();
+    if (state.liveSubView !== "feed") renderNetwork();
+  }
+}
+
+function applySnapshot(snapshot) {
+  const prevExpId = state.currentExpId;
+  state.currentExpId = snapshot.experiment.id;
+  state.currentExp = snapshot.experiment;
+  state.agents = new Map((snapshot.agents || []).map((a) => [a.name, a]));
+  state.messages = snapshot.messages || [];
+  state.calls = snapshot.model_calls || [];
+  state.documentSections = snapshot.document_sections || [];
+  state.memorySnapshots = snapshot.memory_snapshots || [];
+
+  if (prevExpId !== state.currentExpId) {
+    clearNetworkAnimations();
+    state.inspectorTarget = { type: "experiment", id: state.currentExpId };
+    state.selectedMemorySnapshotId = null;
+    state.memoryHistoryOpen = false;
+    state.networkMaxRound = null;
+    state.feedAgentFilter = "";
+    state.feedSearch = "";
+    const fs = $("feed-search");
+    if (fs) fs.value = "";
+  }
+
+  renderTelemetry();
+  renderRecipientAndAgentFilter();
+  restoreComposerForCurrentExp();
+  renderAgents();
+  renderMessagesFull();
+  renderSplitDocument();
+  renderDocumentView();
+  renderInspector();
+  renderOverview();
+  if (state.liveSubView !== "feed") renderNetwork();
+}
+
+const sse = new SSEManager({
+  onStatus: (status) => renderSSEStatus(status),
+  onSnapshot: (data) => applySnapshot(data),
+  onExperiment: (exp) => {
+    state.currentExp = exp;
+    const idx = state.experiments.findIndex((e) => e.id === exp.id);
+    if (idx >= 0) state.experiments[idx] = exp;
+    else state.experiments.unshift(exp);
+    renderTelemetry();
+    refreshAgentSelectionHighlight();
+    if (state.inspectorTarget && state.inspectorTarget.type === "experiment") renderInspector();
+    if (state.activeView === "overview") renderOverview();
+    if (state.liveSubView !== "feed") renderNetwork();
+  },
+  onAgent: (agent) => {
+    state.agents.set(agent.name, agent);
+    updateSingleAgentCard(agent);
+    if (state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === agent.name) {
+      renderInspector();
+    }
+    if (state.liveSubView !== "feed") renderNetwork();
+  },
+  onMessage: (msg) => {
+    if (!state.messages.some((m) => m.id === msg.id)) {
+      state.messages.push(msg);
+      appendMessageToFeed(msg);
+      if (msg.sender && state.agents.has(msg.sender)) {
+        updateSingleAgentCard(state.agents.get(msg.sender));
+      }
+      if (state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === msg.sender) {
+        renderInspector();
+      }
+      if (state.liveSubView !== "feed") {
+        renderNetwork();
+        animateMessagePulse(msg);
+      }
+    }
+  },
+  onCall: (call) => {
+    if (!state.calls.some((c) => c.id === call.id)) {
+      state.calls.push(call);
+    }
+  },
+  onDocument: (payload) => {
+    state.documentSections = payload.sections || [];
+    renderSplitDocument();
+    renderDocumentView();
+    if (state.liveSubView !== "feed") renderNetwork();
+  },
+  onMemorySnapshot: (snap) => {
+    if (!state.memorySnapshots.some((s) => s.id === snap.id)) {
+      state.memorySnapshots.push(snap);
+    }
+    if (state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === snap.agent_name) {
+      renderInspector();
+    }
+  },
+  onReportReady: (payload) => {
+    if (payload && payload.ai_analysis && state.currentExp) {
+      state.currentExp.ai_report = payload.ai_analysis;
+    }
+    if (state.activeView === "document" && state.docSubTab === "report") {
+      renderDocumentView();
+    }
+    showToast(t("rep.readyToast"), "success", 2800);
+  },
+  onDone: () => {
+    refreshHistory().catch(() => {});
+    refreshKeyBalance(true).catch(() => {});
+  },
+});
+
+async function refreshKeyBalance(force = false) {
+  const el = $("key-balance-badge");
+  if (!el) return;
+  try {
+    const url = force ? "/api/key-balance?refresh=true" : "/api/key-balance";
+    const data = await apiFetch(url);
+    if (!data || !data.configured) {
+      el.classList.add("hidden");
+      return;
+    }
+    el.classList.remove("hidden", "balance-ok", "balance-warn", "balance-danger");
+    const runs = Number(data.local_live_runs || 0);
+    const localSpend = Number(data.local_live_spend_usd || 0);
+    if (data.available && data.remaining_usd != null && data.limit_usd != null) {
+      const rem = Number(data.remaining_usd);
+      const lim = Number(data.limit_usd);
+      const usage = Number(data.usage_usd ?? Math.max(0, lim - rem));
+      const ratio = lim > 0 ? rem / lim : 0;
+      el.classList.add(ratio <= 0.1 || rem <= 0.1 ? "balance-danger" : ratio <= 0.25 ? "balance-warn" : "balance-ok");
+      el.textContent = `$${rem.toFixed(2)} / $${lim.toFixed(2)}`;
+      el.title = `OpenRouter Key-Rest · Verbraucht: $${usage.toFixed(4)} · Lokal: $${localSpend.toFixed(4)} (${runs} Läufe)`;
+    } else if (data.available && data.usage_usd != null) {
+      el.classList.add("balance-warn");
+      el.textContent = `$${Number(data.usage_usd).toFixed(2)} genutzt`;
+    } else {
+      el.classList.add("balance-warn");
+      el.textContent = `Lokal: $${localSpend.toFixed(2)}`;
+    }
+  } catch {
+    el.classList.add("hidden");
+  }
+}
+
+async function refreshHistory(deletedId = null) {
+  const data = await apiFetch("/api/experiments");
+  state.experiments = data.experiments || [];
+  if (deletedId && state.currentExpId === deletedId) {
+    sse.close();
+    state.currentExpId = null;
+    state.currentExp = null;
+    state.agents.clear();
+    state.messages = [];
+    state.calls = [];
+    state.documentSections = [];
+    state.inspectorTarget = null;
+    renderTelemetry();
+    renderAgents();
+    renderMessagesFull();
+    renderSplitDocument();
+    renderDocumentView();
+    renderInspector();
+  }
+  renderOverview();
+  return data;
+}
+
+/**
+ * Race-safe experiment selection: late responses from previous selections are discarded.
+ */
+async function selectExperiment(expId, { switchToLive = true } = {}) {
+  const reqSeq = ++state.selectRequestSeq;
+  try {
+    const full = await apiFetch(`/api/experiments/${encodeURIComponent(expId)}`);
+    if (reqSeq !== state.selectRequestSeq) return;
+    applySnapshot(full);
+    if (full.experiment.status === "running" || full.experiment.status === "idle") {
+      sse.connect(expId);
+    } else {
+      sse.close();
+      renderSSEStatus("idle");
+    }
+    if (switchToLive) setView("live");
+  } catch (err) {
+    if (reqSeq !== state.selectRequestSeq) return;
+    showToast(`Experiment konnte nicht geladen werden: ${err.message}`, "danger");
+  }
+}
+
+function hydrateStaticIcons() {
+  document.querySelectorAll("[data-icon]").forEach((el) => {
+    const name = el.dataset.icon;
+    const size = Number(el.dataset.iconSize || 15);
+    el.innerHTML = icon(name, size);
+  });
+}
+
+function bindGlobalEvents() {
+  document.querySelectorAll("[data-view-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.dataset.viewTab));
+  });
+
+  $("key-balance-badge").addEventListener("click", () => refreshKeyBalance(true));
+
+  $("btn-theme-toggle").addEventListener("click", () => {
+    state.theme = state.theme === "light" ? "dark" : "light";
+    savePrefs();
+    applyLayoutState();
+  });
+
+  const langBtn = $("btn-lang-toggle");
+  if (langBtn) {
+    langBtn.addEventListener("click", () => {
+      state.lang = state.lang === "de" ? "en" : "de";
+      savePrefs();
+      applyStaticTranslations();
+      applyLayoutState();
+      refreshLocalizedCreateControls();
+      renderOverview();
+      renderTelemetry();
+      renderRecipientAndAgentFilter();
+      renderAgents();
+      renderMessagesFull();
+      renderInspector();
+      renderDocumentView();
+      if (state.liveSubView !== "feed") renderNetwork();
+    });
+  }
+
+  $("btn-density-toggle").addEventListener("click", () => {
+    state.density = state.density === "compact" ? "comfortable" : "compact";
+    savePrefs();
+    applyLayoutState();
+    showToast(`Ansicht: ${state.density === "compact" ? "Kompakt" : "Komfortabel"}`, "info", 1800);
+  });
+
+  // Keyboard shortcuts (ignored while typing inside form controls)
+  document.addEventListener("keydown", (ev) => {
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select" || ev.metaKey || ev.ctrlKey || ev.altKey) {
+      return;
+    }
+    if (ev.key === "1") setView("overview");
+    else if (ev.key === "2") setView("create");
+    else if (ev.key === "3") setView("live");
+    else if (ev.key === "4") setView("document");
+    else if (ev.key === "[") {
+      state.leftSidebarOpen = !state.leftSidebarOpen;
+      savePrefs();
+      applyLayoutState();
+    } else if (ev.key === "]") {
+      state.inspectorOpen = !state.inspectorOpen;
+      savePrefs();
+      applyLayoutState();
+    } else if (ev.key.toLowerCase() === "f") {
+      state.focusMode = !state.focusMode;
+      applyLayoutState();
+    } else if (ev.key.toLowerCase() === "n" && state.activeView === "live") {
+      setLiveSubView(state.liveSubView === "network" ? "feed" : "network");
+    } else if (ev.key === " " && state.activeView === "live" && state.currentExp && state.currentExp.status === "running") {
+      ev.preventDefault();
+      if (state.currentExp.is_paused) doResume();
+      else doPause();
+    }
+  });
+}
+
+async function init() {
+  hydrateStaticIcons();
+  applyStaticTranslations();
+  applyLayoutState();
+  renderSSEStatus("idle");
+
+  bindGlobalEvents();
+  bindOverviewEvents({
+    onOpenExperiment: (id) => selectExperiment(id, { switchToLive: true }),
+    onDuplicateExperiment: (exp) => {
+      loadExperimentIntoForm(exp);
+      setView("create");
+    },
+    onRefreshHistory: (deletedId) => refreshHistory(deletedId),
+    onNewExperiment: () => setView("create"),
+  });
+  bindCreateEvents({
+    onExperimentStarted: async (full) => {
+      await refreshHistory();
+      applySnapshot(full);
+      sse.connect(full.experiment.id);
+      setView("live");
+    },
+  });
+  bindLiveEvents({
+    onAfterStop: async () => {
+      await refreshHistory();
+      refreshKeyBalance(true).catch(() => {});
+    },
+    onContinued: async (full) => {
+      applySnapshot(full);
+      sse.connect(full.experiment.id);
+      await refreshHistory();
+    },
+    onOpenReport: () => {
+      setDocSubTab("report");
+      setView("document");
+    },
+    onToggleLeft: (force) => {
+      state.leftSidebarOpen = typeof force === "boolean" ? force : !state.leftSidebarOpen;
+      savePrefs();
+      applyLayoutState();
+    },
+    onToggleRight: (force) => {
+      state.inspectorOpen = typeof force === "boolean" ? force : !state.inspectorOpen;
+      savePrefs();
+      applyLayoutState();
+    },
+    onToggleDocSplit: (force) => {
+      state.docSplitOpen = typeof force === "boolean" ? force : !state.docSplitOpen;
+      applyLayoutState();
+      if (state.docSplitOpen) renderSplitDocument();
+    },
+    onToggleFocus: () => {
+      state.focusMode = !state.focusMode;
+      applyLayoutState();
+    },
+  });
+  bindInspectorEvents({
+    onQuoteMessage: (msg) => {
+      const input = $("human-input");
+      if (!input) return;
+      const snippet = String(msg.content || "").replace(/\s+/g, " ").slice(0, 140);
+      const line = `> ${msg.sender} (R${msg.round_num}): „${snippet}${snippet.length >= 140 ? "…" : ""}“\n`;
+      input.value = line + input.value;
+      if (state.currentExpId) state.draftsByExp.set(state.currentExpId, input.value);
+      input.focus();
+    },
+    onReplyToAgent: (agentName) => {
+      const recSel = $("human-recipient");
+      const input = $("human-input");
+      if (recSel && Array.from(recSel.options).some((o) => o.value === agentName)) {
+        recSel.value = agentName;
+        if (state.currentExpId) state.recipientByExp.set(state.currentExpId, agentName);
+      }
+      if (input) input.focus();
+    },
+    onJumpToMessage: (msgId) => {
+      if (state.liveSubView === "network") setLiveSubView("split-network");
+      jumpToMessage(msgId);
+    },
+    onStepAgent: (agentName) => doStep("turn", agentName),
+  });
+  bindNetworkEvents({
+    onSelectNode: (agentName) => {
+      state.inspectorTarget = { type: "agent", id: agentName };
+      state.selectedMemorySnapshotId = null;
+      if (!state.inspectorOpen) {
+        state.inspectorOpen = true;
+        savePrefs();
+        applyLayoutState();
+      }
+      refreshAgentSelectionHighlight();
+      renderInspector();
+      renderNetwork();
+    },
+    onSelectEdge: (edge) => {
+      state.inspectorTarget = { type: "edge", id: edge.key, data: edge };
+      if (!state.inspectorOpen) {
+        state.inspectorOpen = true;
+        savePrefs();
+        applyLayoutState();
+      }
+      renderInspector();
+      renderNetwork();
+    },
+  });
+  document.querySelectorAll("[data-live-subview]").forEach((btn) => {
+    btn.addEventListener("click", () => setLiveSubView(btn.dataset.liveSubview));
+  });
+  bindDocumentEvents({
+    onJumpToMessage: (msgId) => {
+      setView("live");
+      if (state.liveSubView === "network") setLiveSubView("split-network");
+      window.setTimeout(() => jumpToMessage(msgId), 60);
+    },
+  });
+
+  try {
+    const cfg = await apiFetch("/api/config");
+    state.config = cfg;
+    populateConfigUI(cfg);
+    refreshKeyBalance(false).catch(() => {});
+    const history = await refreshHistory();
+    if (history.active_experiment_id) {
+      await selectExperiment(history.active_experiment_id, { switchToLive: true });
+    } else if (history.experiments && history.experiments.length > 0) {
+      await selectExperiment(history.experiments[0].id, { switchToLive: false });
+      setView("overview");
+    } else {
+      setView("create");
+    }
+  } catch (err) {
+    showToast(`Initialisierung fehlgeschlagen: ${err.message}`, "danger", 8000);
+  }
+
+  state.timerHandle = window.setInterval(updateRuntimeClock, 1000);
+}
+
+init();
