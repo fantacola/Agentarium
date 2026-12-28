@@ -522,7 +522,11 @@ export function renderSplitDocument() {
   if (!body) return;
   const sections = state.documentSections || [];
   const totalWords = sections.reduce((acc, s) => acc + String(s.content || "").trim().split(/\s+/).filter(Boolean).length, 0);
-  if (stats) stats.textContent = `${sections.length} Abschn. · ${totalWords} W.`;
+  if (stats) {
+    stats.textContent = isEnglish()
+      ? `${sections.length} sec. · ${totalWords} w.`
+      : `${sections.length} Abschn. · ${totalWords} W.`;
+  }
   if (!sections.length) {
     body.innerHTML = `<p class="empty-state">${escapeHtml(t("lv.docEmpty"))}</p>`;
     return;
@@ -561,7 +565,7 @@ export async function doPause() {
     state.currentExp = full.experiment;
     renderTelemetry();
   } catch (err) {
-    showToast(`Pause fehlgeschlagen: ${err.message}`, "danger");
+    showToast(t("lv.pauseFailed", { msg: err.message }), "danger");
     renderTelemetry();
   }
 }

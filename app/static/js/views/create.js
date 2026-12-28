@@ -641,6 +641,14 @@ export function bindCreateEvents({ onExperimentStarted }) {
       });
       showToast(t("cr.startedToast"), "success");
       clearAgentBriefings({ closePanel: true });
+      if ($("exp-sandbox-env")) {
+        $("exp-sandbox-env").value = "none";
+        updateSandboxHint();
+      }
+      if ($("exp-start-paused")) $("exp-start-paused").checked = false;
+      if ($("exp-preset")) $("exp-preset").value = "";
+      renderPresetCards("");
+      scheduleCostEstimate();
       await onExperimentStarted(full);
     } catch (err) {
       showFormError(err.message);

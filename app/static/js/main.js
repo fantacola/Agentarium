@@ -117,9 +117,15 @@ function applySnapshot(snapshot) {
     state.memoryHistoryOpen = false;
     state.networkMaxRound = null;
     state.feedAgentFilter = "";
+    state.feedFilter = "all";
+    document.querySelectorAll("[data-feed-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.feedFilter === "all");
+    });
     state.feedSearch = "";
     const fs = $("feed-search");
     if (fs) fs.value = "";
+    const rc = $("report-content");
+    if (rc) rc.innerHTML = "";
   }
 
   renderTelemetry();
@@ -380,10 +386,12 @@ async function init() {
   });
   bindCreateEvents({
     onExperimentStarted: async (full) => {
-      await refreshHistory();
+      state.selectRequestSeq += 1;
+      sse.close();
       applySnapshot(full);
       sse.connect(full.experiment.id);
       setView("live");
+      await refreshHistory();
     },
   });
   bindLiveEvents({
