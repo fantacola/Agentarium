@@ -757,7 +757,7 @@ def render_experiment_report_html(
         "pre{background:#0f172a;color:#e2e8f0;padding:.85rem;border-radius:8px;overflow-x:auto;font-size:.85rem;}"
         "</style></head><body>"
         f"<h1>{html.escape(exp['title'])}</h1>"
-        f"<p class='muted'>AgentLab {'Auswertungsbericht' if is_de else 'Evaluation Report'} · {'Modus' if is_de else 'Mode'}: {html.escape(k['execution_mode_label'])} · Status: {html.escape(k['status'])} ({html.escape(k['stop_reason_label'])})</p>"
+        f"<p class='muted'>Agentarium {'Auswertungsbericht' if is_de else 'Evaluation Report'} · {'Modus' if is_de else 'Mode'}: {html.escape(k['execution_mode_label'])} · Status: {html.escape(k['status'])} ({html.escape(k['stop_reason_label'])})</p>"
         f"<p class='muted'>{html.escape(report['note'])}</p>"
         f"{goal_html}"
         f"{ai_html}"

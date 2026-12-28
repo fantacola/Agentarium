@@ -862,7 +862,7 @@ export function getExecModeLabel(mode) {
 
 export function applyStaticTranslations() {
   document.documentElement.setAttribute("lang", isEnglish() ? "en" : "de");
-  document.title = isEnglish() ? "AgentLab — Multi-Agent Lab" : "AgentLab — Multi-Agenten-Labor";
+  document.title = isEnglish() ? "Agentarium — Multi-Agent Lab" : "Agentarium — Multi-Agenten-Labor";
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.dataset.i18n;

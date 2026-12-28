@@ -40,7 +40,7 @@ export const EXECUTION_MODE_LABELS = {
   manual: "Manual",
 };
 
-const PREFS_KEY = "agentlab_ui_prefs_v2";
+const PREFS_KEY = "agentarium_ui_prefs_v2";
 
 export function loadPrefs() {
   try {

@@ -161,7 +161,7 @@ def _render_shared_document_html(full: dict[str, Any]) -> str:
     sections = full.get("document_sections") or []
     body_parts: list[str] = [
         f"<h1>{html.escape(exp['title'])}</h1>",
-        f"<p class='meta'>Exported from AgentLab · Model: {html.escape(exp['model'])} · "
+        f"<p class='meta'>Exported from Agentarium · Model: {html.escape(exp['model'])} · "
         f"Sections: {len(sections)}</p>",
     ]
     if not sections:
@@ -449,7 +449,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         if active_id:
             await manager.stop_experiment(active_id)
 
-    app = FastAPI(title="Multi-Agenten-Labor", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Agentarium", version="1.0.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.db = db
     app.state.catalog = catalog
@@ -1066,12 +1066,12 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             return PlainTextResponse(
                 content=md,
                 media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="agentlab-{short_id}.md"'},
+                headers={"Content-Disposition": f'attachment; filename="agentarium-{short_id}.md"'},
             )
         if fmt.lower() == "json":
             return JSONResponse(
                 content=full,
-                headers={"Content-Disposition": f'attachment; filename="agentlab-{short_id}.json"'},
+                headers={"Content-Disposition": f'attachment; filename="agentarium-{short_id}.json"'},
             )
         raise HTTPException(status_code=400, detail="Format must be 'json' or 'markdown'.")
 

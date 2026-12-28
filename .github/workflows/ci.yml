@@ -18,7 +18,7 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run unit and security guard tests
         env:
-          DB_PATH: ${{ runner.temp }}/agentlab-test.db
+          DB_PATH: ${{ runner.temp }}/agentarium-test.db
           OPENROUTER_LIVE_ENABLED: "false"
           AUTO_AI_ANALYSIS: "false"
         run: python -m unittest tests/test_api_and_guards.py -v

@@ -1,4 +1,4 @@
-# ◈ AgentLab
+# ◈ Agentarium
 
 **What happens when AI agents are left to organize themselves?**
 
@@ -8,13 +8,13 @@ A **local-first multi-agent laboratory** for observing emergent behavior, cooper
 
 **No API key required** — starts with **3 pre-loaded English showcase runs** plus a free offline demo mode, or connects directly to **Ollama / LM Studio** or **OpenRouter**.
 
-![AgentLab walkthrough](docs/screenshots/demo-walkthrough.gif)
+![Agentarium walkthrough](docs/screenshots/demo-walkthrough.gif)
 
 ---
 
 ## What We've Observed
 
-Real findings from running mixed-model teams inside AgentLab:
+Real findings from running mixed-model teams inside Agentarium:
 
 1. **Models can miss private DMs buried in long transcripts** — In a *Telephone Game* live run (`qwen/qwen3.7-flash` paired with `deepseek-v4.1-flash`, `claude-haiku-5.5`, and `mistral-small-3.2`), Agent-3 kept insisting it had received no private message even though recorded context snapshots proved **4 incoming DMs were actually in its prompt**. That led directly to the dedicated **Received Direct Messages (Inbox)** block and deterministic `unanswered_dm_channel` diagnostic.
 2. **Primary logs beat unverified rumors when agents cross-check privately** — In *Station ECHO-7*, four agents held conflicting private fragments (including an informal hallway note suggesting the wrong lab). Private DM verification let them separate hearsay from objective badge and power telemetry before writing the final verdict into the shared document.
@@ -44,8 +44,8 @@ Every run generates a **Report** clearly separating **Measured** KPIs/metrics, *
 ## Quickstart (No API Key Needed)
 
 ```bash
-git clone https://github.com/fantacola/agentlab.git
-cd agentlab
+git clone https://github.com/fantacola/Agentarium.git
+cd Agentarium
 cp .env.example .env
 docker compose up -d --build
 ```
@@ -94,7 +94,7 @@ Restart the container (`docker compose up -d`). `docker-compose.yml` includes `e
 
 ## Optional: OpenRouter Live Mode & Cost Controls
 
-1. Create a **separate OpenRouter API key** exclusively for AgentLab with a **hard credit cap** (e.g., USD 2.00, no auto-reset).
+1. Create a **separate OpenRouter API key** exclusively for Agentarium with a **hard credit cap** (e.g., USD 2.00, no auto-reset).
 2. Add it to `.env` (`chmod 600 .env`):
    ```env
    OPENROUTER_API_KEY=sk-or-v1-...
@@ -115,7 +115,7 @@ Cost & safety guarantees:
 
 ## Security, Privacy & Local-First Scope
 
-AgentLab is designed as a **local-first, single-user laboratory tool**. It has **no user authentication or multi-tenancy** — do **not** expose it unauthenticated directly to the public internet.
+Agentarium is designed as a **local-first, single-user laboratory tool**. It has **no user authentication or multi-tenancy** — do **not** expose it unauthenticated directly to the public internet.
 
 - **Browser / DNS-rebinding & CSRF protection:** Middleware validates `Host` headers against localhost (plus optional comma-separated `ALLOWED_HOSTS` in `.env` for LAN access), checks `Origin` / `Sec-Fetch-Site` on mutating requests, and enforces `Content-Type: application/json` on non-empty `/api/*` bodies.
 - **Container hardening:** Non-root user (`1000:1000`), `cap_drop: [ALL]`, `no-new-privileges`, localhost-only default binding (`127.0.0.1:8787`).
@@ -171,7 +171,7 @@ app/
 ```bash
 # Backend unit, migration & security guard tests (30 tests)
 docker run --rm -v "$PWD:/work" -w /work \
-  -e DB_PATH=/tmp/agentlab-test.db \
+  -e DB_PATH=/tmp/agentarium-test.db \
   -e OPENROUTER_LIVE_ENABLED=false \
   -e AUTO_AI_ANALYSIS=false \
   agentenlabor:local python3 -m unittest tests/test_api_and_guards.py -v

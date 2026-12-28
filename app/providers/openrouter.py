@@ -57,7 +57,7 @@ class OpenRouterProvider(ModelProvider):
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "http://localhost:8787",
-            "X-Title": "Agentenlabor",
+            "X-Title": "Agentarium",
         }
         body: dict[str, Any] = {
             "model": model,
