@@ -389,8 +389,8 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             exp_md = await client.get(f"/api/experiments/{exp_id}/export?format=markdown")
             self.assertEqual(exp_md.status_code, 200)
             self.assertIn("# Lichtbrechung & Fermatsches Prinzip", exp_md.text)
-            self.assertIn("## Gemeinsames Dokument", exp_md.text)
-            self.assertIn("## Individuelle Arbeitsnotizen", exp_md.text)
+            self.assertIn("## Shared Document", exp_md.text)
+            self.assertIn("## Individual Working Notes", exp_md.text)
 
             # Shared Document must be populated in demo mode and exportable as MD & HTML
             self.assertGreaterEqual(len(full["document_sections"]), 4)
@@ -1662,7 +1662,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
 
             md_res = await client.get(f"/api/experiments/{eid}/export?format=markdown")
             self.assertEqual(md_res.status_code, 200)
-            self.assertIn("Web-Recherche-Tool", md_res.text)
+            self.assertIn("Web Research Tool", md_res.text)
 
         # 3) Live + web_research permitted when web_research_enabled=True
         enabled_settings = Settings(

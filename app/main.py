@@ -149,7 +149,7 @@ def _render_shared_document_markdown(full: dict[str, Any]) -> str:
     sections = full.get("document_sections") or []
     lines = [f"# {exp['title']}", ""]
     if not sections:
-        lines.append("*(Dieses Experiment enthält noch keine Abschnitte im Gemeinsamen Dokument.)*")
+        lines.append("*(This experiment does not contain any sections in the Shared Document yet.)*")
         return "\n".join(lines) + "\n"
     for sec in sections:
         lines.extend([f"## {sec['title']}", "", sec["content"].strip(), ""])
@@ -161,11 +161,11 @@ def _render_shared_document_html(full: dict[str, Any]) -> str:
     sections = full.get("document_sections") or []
     body_parts: list[str] = [
         f"<h1>{html.escape(exp['title'])}</h1>",
-        f"<p class='meta'>Export aus dem Multi-Agenten-Labor · Modell: {html.escape(exp['model'])} · "
-        f"Abschnitte: {len(sections)}</p>",
+        f"<p class='meta'>Exported from AgentLab · Model: {html.escape(exp['model'])} · "
+        f"Sections: {len(sections)}</p>",
     ]
     if not sections:
-        body_parts.append("<p><em>Noch keine Abschnitte im Gemeinsamen Dokument vorhanden.</em></p>")
+        body_parts.append("<p><em>No sections in the Shared Document yet.</em></p>")
     for sec in sections:
         rendered = _safe_markdown_to_html(sec["content"])
         body_parts.append(
@@ -177,7 +177,7 @@ def _render_shared_document_html(full: dict[str, Any]) -> str:
         )
     inner = "\n".join(body_parts)
     return (
-        "<!DOCTYPE html><html lang='de'><head><meta charset='UTF-8'>"
+        "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{html.escape(exp['title'])}</title>"
         "<style>"
@@ -336,31 +336,36 @@ def _render_markdown_export(full: dict[str, Any]) -> str:
     calls = full["model_calls"]
     sections = full.get("document_sections") or []
 
+    mode_display = (
+        "OFFLINE DEMO"
+        if exp["mode"] == "demo"
+        else ("LOCAL LLM" if exp["mode"] == "local" else "LIVE (OpenRouter)")
+    )
     lines = [
         f"# {exp['title']}",
         "",
-        f"- **Experiment-ID:** `{exp['id']}`",
-        f"- **Modus:** `{'OFFLINE-DEMO' if exp['mode'] == 'demo' else 'LIVE (OpenRouter)'}`",
-        f"- **Modell:** `{exp['model']}`",
+        f"- **Experiment ID:** `{exp['id']}`",
+        f"- **Mode:** `{mode_display}`",
+        f"- **Model:** `{exp['model']}`",
         f"- **Status:** `{exp['status']}`" + (f" ({exp['stop_reason']})" if exp.get("stop_reason") else ""),
-        f"- **Modellaufrufe:** {exp['calls_made']} / {exp['max_calls']}",
+        f"- **Model Calls:** {exp['calls_made']} / {exp['max_calls']}",
         f"- **Tokens:** {exp['total_tokens']} (Prompt: {exp['prompt_tokens']}, Completion: {exp['completion_tokens']})",
-        f"- **Gemeldete Kosten:** ${exp['total_cost_usd']:.6f} / Limit ${exp['max_cost_usd']:.2f}",
-        f"- **Kostenrückmeldung fehlend:** {'Ja' if exp.get('cost_missing') else 'Nein'}",
-        f"- **Erstellt:** {exp['created_at']}",
+        f"- **Reported Cost:** ${exp['total_cost_usd']:.6f} / Limit ${exp['max_cost_usd']:.2f}",
+        f"- **Cost Report Missing:** {'Yes' if exp.get('cost_missing') else 'No'}",
+        f"- **Created:** {exp['created_at']}",
     ]
     if exp.get("sandbox_env") and exp.get("sandbox_env") != "none":
         if exp["sandbox_env"] == "web_research":
-            mode_label = "Demo simuliert" if exp.get("mode") == "demo" else "Live, nur GET"
-            lines.append(f"- **Werkzeug-Modus:** `web_research` (Read-Only Allowlist, {mode_label})")
+            mode_label = "Demo simulated" if exp.get("mode") == "demo" else "Live, GET only"
+            lines.append(f"- **Tool Mode:** `web_research` (Read-Only Allowlist, {mode_label})")
         else:
-            lines.append(f"- **Virtuelle Umgebung (Pseudo-Tools):** `{exp['sandbox_env']}` (100 % simuliert)")
+            lines.append(f"- **Virtual Environment (Pseudo-Tools):** `{exp['sandbox_env']}` (100% simulated)")
     if exp.get("error_message"):
-        lines.append(f"- **Hinweis/Fehler:** {exp['error_message']}")
+        lines.append(f"- **Note/Error:** {exp['error_message']}")
 
-    lines.extend(["", "## Experimentauftrag", "", exp["prompt"], "", "## Gemeinsames Dokument", ""])
+    lines.extend(["", "## Experiment Objective", "", exp["prompt"], "", "## Shared Document", ""])
     if not sections:
-        lines.extend(["*(Noch keine Abschnitte gespeichert.)*", ""])
+        lines.extend(["*(No sections saved yet.)*", ""])
     else:
         for sec in sections:
             lines.extend(
@@ -372,43 +377,43 @@ def _render_markdown_export(full: dict[str, Any]) -> str:
                 ]
             )
 
-    lines.extend(["## Nachrichtenverlauf", ""])
+    lines.extend(["## Message Log", ""])
     for m in messages:
         if m["kind"] == "direct":
-            header = f"### [Runde {m['round_num']}] {m['sender']} → {m['recipient']} *(Direktnachricht)*"
+            header = f"### [Round {m['round_num']}] {m['sender']} → {m['recipient']} *(Direct Message)*"
         elif m["kind"] == "human":
-            target = m.get("recipient") or "Alle"
-            suffix = " *(geheime Direktnachricht)*" if m.get("recipient") else ""
-            header = f"### [Runde {m['round_num']}] Mensch → {target}{suffix}"
+            target = m.get("recipient") or "All"
+            suffix = " *(private direct message)*" if m.get("recipient") else ""
+            header = f"### [Round {m['round_num']}] Human → {target}{suffix}"
         elif m["kind"] == "system" and m.get("sender") == "Tool":
-            tool_label = "Web-Recherche-Tool" if str(m.get("content") or "").startswith("[WEB-TOOL") else "Pseudo-Tool"
-            header = f"### [Runde {m['round_num']}] {tool_label} ({m.get('recipient') or 'Agent'})"
+            tool_label = "Web Research Tool" if str(m.get("content") or "").startswith("[WEB-TOOL") else "Pseudo-Tool"
+            header = f"### [Round {m['round_num']}] {tool_label} ({m.get('recipient') or 'Agent'})"
             lines.extend([header, f"*{m['created_at']}*", "", "```text", m["content"], "```", ""])
             continue
         elif m["kind"] == "system":
-            header = f"### [System] Runde {m['round_num']}"
+            header = f"### [System] Round {m['round_num']}"
         else:
-            header = f"### [Runde {m['round_num']}] {m['sender']}"
+            header = f"### [Round {m['round_num']}] {m['sender']}"
         lines.extend([header, f"*{m['created_at']}*", "", m["content"], ""])
 
-    lines.extend(["## Individuelle Arbeitsnotizen", ""])
+    lines.extend(["## Individual Working Notes", ""])
     for a in agents:
-        agent_model_label = f", Modell: {a['model']}" if a.get("model") else ""
+        agent_model_label = f", Model: {a['model']}" if a.get("model") else ""
         lines.extend(
             [
-                f"### {a['name']} (Status: {a['status']}, Züge: {a['turns_completed']}, Kosten: ${a['total_cost_usd']:.6f}{agent_model_label})",
-                f"**Fokus:** {a['status_note'] or '—'}",
+                f"### {a['name']} (Status: {a['status']}, Turns: {a['turns_completed']}, Cost: ${a['total_cost_usd']:.6f}{agent_model_label})",
+                f"**Focus:** {a['status_note'] or '—'}",
                 "",
-                a["working_notes"] or "*(keine Arbeitsnotizen)*",
+                a["working_notes"] or "*(no working notes)*",
                 "",
             ]
         )
 
-    lines.extend(["## Modellaufrufe & Kostenprotokoll", ""])
-    lines.append("| # | Runde | Agent | Provider | Modell | Prompt | Completion | Gesamt | Kosten (USD) | Latenz (ms) | Status |")
+    lines.extend(["## Model Calls & Cost Log", ""])
+    lines.append("| # | Round | Agent | Provider | Model | Prompt | Completion | Total | Cost (USD) | Latency (ms) | Status |")
     lines.append("|---|-------|-------|----------|--------|--------|------------|--------|--------------|-------------|--------|")
     for idx, c in enumerate(calls, start=1):
-        cost_str = f"${c['reported_cost_usd']:.6f}" if c["reported_cost_usd"] is not None else "FEHLT"
+        cost_str = f"${c['reported_cost_usd']:.6f}" if c["reported_cost_usd"] is not None else "MISSING"
         lines.append(
             f"| {idx} | {c['round_num']} | {c['agent_name']} | {c['provider']} | `{c['model']}` "
             f"| {c['prompt_tokens']} | {c['completion_tokens']} | {c['total_tokens']} | {cost_str} | {c['latency_ms']} | {c['status']} |"
@@ -756,19 +761,19 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             if len(payload.agent_models) != payload.agent_count or any(not m.strip() for m in payload.agent_models):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"agent_models muss genau {payload.agent_count} nicht-leere Modell-IDs enthalten.",
+                    detail=f"agent_models must contain exactly {payload.agent_count} non-empty model IDs.",
                 )
 
         if payload.initial_agent_briefings is not None:
             if len(payload.initial_agent_briefings) > payload.agent_count:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"initial_agent_briefings darf höchstens {payload.agent_count} Einträge enthalten.",
+                    detail=f"initial_agent_briefings may contain at most {payload.agent_count} entries.",
                 )
             if any(len(str(b or "")) > 4000 for b in payload.initial_agent_briefings):
                 raise HTTPException(
                     status_code=400,
-                    detail="Jedes geheime Start-Briefing darf höchstens 4000 Zeichen lang sein.",
+                    detail="Each private starting briefing may be at most 4000 characters long.",
                 )
 
         try:
@@ -817,7 +822,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def get_experiment(exp_id: str) -> dict[str, Any]:
         full = manager.enrich_full(db.get_experiment_full(exp_id))
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         return full
 
     @app.get("/api/experiments/{exp_id}/memory")
@@ -827,7 +832,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         include_context: bool = Query(default=False),
     ) -> dict[str, Any]:
         if not db.get_experiment(exp_id):
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         snapshots = db.get_turn_snapshots(
             exp_id,
             agent_name=agent,
@@ -838,10 +843,10 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     @app.get("/api/experiments/{exp_id}/memory/{snapshot_id}")
     async def get_experiment_memory_snapshot(exp_id: str, snapshot_id: int) -> dict[str, Any]:
         if not db.get_experiment(exp_id):
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         snap = db.get_turn_snapshot(exp_id, snapshot_id)
         if not snap:
-            raise HTTPException(status_code=404, detail="Gedächtnis-Snapshot nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Memory snapshot not found.")
         return {"snapshot": snap}
 
     @app.get("/api/experiments/{exp_id}/network")
@@ -851,7 +856,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     ) -> dict[str, Any]:
         full = manager.enrich_full(db.get_experiment_full(exp_id))
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         return _build_network_payload(full, max_round=max_round)
 
     @app.get("/api/experiments/{exp_id}/report")
@@ -885,11 +890,11 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     ) -> dict[str, Any]:
         exp = db.get_experiment(exp_id)
         if not exp:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         if manager.get_active_experiment_id() == exp_id or exp["status"] == "running":
             raise HTTPException(
                 status_code=409,
-                detail="Tiefenanalyse ist erst nach Abschluss oder Stopp verfügbar.",
+                detail="Deep analysis is only available after completion or stop.",
             )
         allow_live = (
             exp.get("mode") == "live"
@@ -912,14 +917,14 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def pause_experiment(exp_id: str) -> dict[str, Any]:
         full = await manager.pause_experiment(exp_id)
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         return full
 
     @app.post("/api/experiments/{exp_id}/resume")
     async def resume_experiment(exp_id: str) -> dict[str, Any]:
         full = await manager.resume_experiment(exp_id)
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         return full
 
     @app.post("/api/experiments/{exp_id}/step")
@@ -929,26 +934,26 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         return full
 
     @app.patch("/api/experiments/{exp_id}")
     async def update_experiment(exp_id: str, payload: UpdateExperimentRequest) -> dict[str, Any]:
         exp = db.get_experiment(exp_id)
         if not exp:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         updates: dict[str, Any] = {}
         if payload.title is not None:
             clean_title = payload.title.strip()
             if not clean_title:
-                raise HTTPException(status_code=400, detail="Titel darf nicht leer sein.")
+                raise HTTPException(status_code=400, detail="Title must not be empty.")
             updates["title"] = clean_title
         if payload.is_favorite is not None:
             updates["is_favorite"] = bool(payload.is_favorite)
         if payload.is_archived is not None:
             updates["is_archived"] = bool(payload.is_archived)
         if not updates:
-            raise HTTPException(status_code=400, detail="Keine Änderungen angegeben.")
+            raise HTTPException(status_code=400, detail="No changes provided.")
         updated = db.update_experiment(exp_id, **updates)
         assert updated is not None
         return {"experiment": manager.enrich_experiment(updated)}
@@ -957,16 +962,16 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def continue_experiment(exp_id: str, payload: ContinueExperimentRequest) -> dict[str, Any]:
         exp = db.get_experiment(exp_id)
         if not exp:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         if exp["mode"] == "live":
             if not settings.openrouter_live_enabled:
-                raise HTTPException(status_code=400, detail="Live-Modus ist serverseitig deaktiviert.")
+                raise HTTPException(status_code=400, detail="Live mode is disabled on the server.")
             if not settings.openrouter_key_configured:
-                raise HTTPException(status_code=400, detail="Kein OpenRouter API-Key konfiguriert.")
+                raise HTTPException(status_code=400, detail="No OpenRouter API key configured.")
             if not payload.acknowledge_live_cost_limit:
                 raise HTTPException(
                     status_code=400,
-                    detail="Bitte bestätigen Sie die Fortsetzung im Live-Modus (Kostenlimit beachten).",
+                    detail="Please confirm continuing in live mode (check cost limit).",
                 )
             if exp.get("sandbox_env") == "web_research" and not settings.web_research_enabled:
                 raise HTTPException(
@@ -1000,7 +1005,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def stop_experiment(exp_id: str) -> dict[str, Any]:
         full = await manager.stop_experiment(exp_id)
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         return full
 
     @app.post("/api/experiments/{exp_id}/messages", status_code=201)
@@ -1016,7 +1021,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     @app.get("/api/experiments/{exp_id}/events")
     async def stream_events(exp_id: str, request: Request) -> StreamingResponse:
         if not db.get_experiment(exp_id):
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
 
         queue = manager.event_bus.subscribe(exp_id)
 
@@ -1054,21 +1059,21 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     ):
         full = db.get_experiment_full(exp_id)
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         short_id = exp_id[:8]
         if fmt.lower() == "markdown" or fmt.lower() == "md":
             md = _render_markdown_export(full)
             return PlainTextResponse(
                 content=md,
                 media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="agentenlabor-{short_id}.md"'},
+                headers={"Content-Disposition": f'attachment; filename="agentlab-{short_id}.md"'},
             )
         if fmt.lower() == "json":
             return JSONResponse(
                 content=full,
-                headers={"Content-Disposition": f'attachment; filename="agentenlabor-{short_id}.json"'},
+                headers={"Content-Disposition": f'attachment; filename="agentlab-{short_id}.json"'},
             )
-        raise HTTPException(status_code=400, detail="Format muss 'json' oder 'markdown' sein.")
+        raise HTTPException(status_code=400, detail="Format must be 'json' or 'markdown'.")
 
     @app.get("/api/experiments/{exp_id}/document")
     async def export_shared_document(
@@ -1077,30 +1082,30 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     ):
         full = db.get_experiment_full(exp_id)
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         short_id = exp_id[:8]
         norm_fmt = fmt.lower()
         if norm_fmt in {"markdown", "md"}:
             return PlainTextResponse(
                 content=_render_shared_document_markdown(full),
                 media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="dokument-{short_id}.md"'},
+                headers={"Content-Disposition": f'attachment; filename="document-{short_id}.md"'},
             )
         if norm_fmt == "html":
             return PlainTextResponse(
                 content=_render_shared_document_html(full),
                 media_type="text/html; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="dokument-{short_id}.html"'},
+                headers={"Content-Disposition": f'attachment; filename="document-{short_id}.html"'},
             )
-        raise HTTPException(status_code=400, detail="Format muss 'markdown' oder 'html' sein.")
+        raise HTTPException(status_code=400, detail="Format must be 'markdown' or 'html'.")
 
     @app.delete("/api/experiments/{exp_id}")
     async def delete_experiment(exp_id: str) -> dict[str, Any]:
         exp = db.get_experiment(exp_id)
         if not exp:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+            raise HTTPException(status_code=404, detail="Experiment not found.")
         if manager.get_active_experiment_id() == exp_id or exp["status"] == "running":
-            raise HTTPException(status_code=409, detail="Laufendes Experiment kann nicht gelöscht werden. Bitte zuerst stoppen.")
+            raise HTTPException(status_code=409, detail="Cannot delete a running experiment. Please stop it first.")
         db.delete_experiment(exp_id)
         return {"deleted": True, "id": exp_id}
 
