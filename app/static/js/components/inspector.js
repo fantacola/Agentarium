@@ -7,27 +7,29 @@ import { openContextModal } from "./modals.js";
 function renderExperimentInspector() {
   const exp = state.currentExp;
   if (!exp) {
-    return `<div class="inspector-empty">${icon("info", 24)}<p>Wähle einen Agenten, eine Nachricht oder einen Werkzeugaufruf aus, um Details zu inspizieren.</p></div>`;
+    return `<div class="inspector-empty">${icon("info", 24)}<p>${escapeHtml(t("ins.empty"))}</p></div>`;
   }
-  const sandboxLabel = exp.sandbox_env && exp.sandbox_env !== "none" ? exp.sandbox_env : "Aus (nur Text)";
+  const sandboxLabel = exp.sandbox_env && exp.sandbox_env !== "none" ? exp.sandbox_env : t("ins.envOff");
+  const modeLabel =
+    exp.mode === "demo" ? t("ins.modeDemo") : exp.mode === "local" ? t("ins.modeLocal") : t("ins.modeLive");
   return `
     <div class="inspector-section">
-      <div class="inspector-kicker">Experiment</div>
+      <div class="inspector-kicker">${escapeHtml(t("ins.experiment"))}</div>
       <h3 class="inspector-title">${escapeHtml(exp.title)}</h3>
       <p class="inspector-prompt">${escapeHtml(exp.prompt)}</p>
     </div>
     <div class="inspector-section">
-      <div class="inspector-kicker">Parameter &amp; Limits</div>
+      <div class="inspector-kicker">${escapeHtml(t("ins.params"))}</div>
       <dl class="inspector-dl">
-        <div><dt>Modus</dt><dd>${exp.mode === "demo" ? "Offline-Demo" : "Live (OpenRouter)"}</dd></div>
-        <div><dt>Modell</dt><dd class="mono">${escapeHtml(exp.model)}</dd></div>
-        <div><dt>Agenten</dt><dd class="mono">${exp.agent_count}</dd></div>
-        <div><dt>Max. Aufrufe</dt><dd class="mono">${exp.calls_made} / ${exp.max_calls}</dd></div>
-        <div><dt>Budget</dt><dd class="mono">${formatCost(exp.total_cost_usd)} / $${Number(exp.max_cost_usd).toFixed(2)}</dd></div>
-        <div><dt>Umgebung</dt><dd>${escapeHtml(sandboxLabel)}</dd></div>
+        <div><dt>${escapeHtml(t("ins.mode"))}</dt><dd>${escapeHtml(modeLabel)}</dd></div>
+        <div><dt>${escapeHtml(t("ins.model"))}</dt><dd class="mono">${escapeHtml(exp.model)}</dd></div>
+        <div><dt>${escapeHtml(t("ins.agents"))}</dt><dd class="mono">${exp.agent_count}</dd></div>
+        <div><dt>${escapeHtml(t("ins.maxCalls"))}</dt><dd class="mono">${exp.calls_made} / ${exp.max_calls}</dd></div>
+        <div><dt>${escapeHtml(t("ins.budget"))}</dt><dd class="mono">${formatCost(exp.total_cost_usd)} / $${Number(exp.max_cost_usd).toFixed(2)}</dd></div>
+        <div><dt>${escapeHtml(t("ins.env"))}</dt><dd>${escapeHtml(sandboxLabel)}</dd></div>
       </dl>
     </div>
-    <div class="inspector-hint">Tipp: Klicke links auf einen Agenten für sein Arbeitsgedächtnis oder auf eine Nachricht im Verlauf für Details.</div>
+    <div class="inspector-hint">${escapeHtml(t("ins.tip"))}</div>
   `;
 }
 
@@ -54,7 +56,9 @@ function renderAgentInspector(agentName) {
   const boardCount = state.messages.filter((m) => m.sender === agentName && m.kind === "board").length;
   const dmCount = state.messages.filter((m) => m.sender === agentName && m.kind === "direct").length;
   const docCount = state.messages.filter(
-    (m) => m.kind === "system" && m.sender === "System" && String(m.content || "").startsWith(agentName) && String(m.content || "").includes("Dokument")
+    (m) =>
+      ((m.event_type === "doc_update" || m.event_type === "doc_delete") && m.recipient === agentName) ||
+      (m.kind === "system" && m.sender === "System" && String(m.content || "").startsWith(agentName) && String(m.content || "").includes("Dokument"))
   ).length;
   const recent = state.messages
     .filter((m) => m.sender === agentName || (m.kind === "system" && m.sender === "Tool" && m.recipient === agentName))
@@ -112,7 +116,7 @@ function renderAgentInspector(agentName) {
           `;
         })
         .join("")
-    : `<p class="muted-text">Noch keine Aktionen.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("ins.noActions"))}</p>`;
 
   return `
     <div class="inspector-head-card">
@@ -120,18 +124,18 @@ function renderAgentInspector(agentName) {
       <div class="inspector-head-meta">
         <div class="inspector-name-row">
           <h3>${escapeHtml(agent.name)}</h3>
-          <span class="status-badge status-${escapeHtml(agent.status)}">${escapeHtml(STATUS_LABELS[agent.status] || agent.status)}</span>
+          <span class="status-badge status-${escapeHtml(agent.status)}">${escapeHtml(getStatusLabel(agent.status))}</span>
         </div>
         <div class="inspector-model mono" title="${escapeHtml(agent.model || "")}">${escapeHtml(shortModelName(agent.model || (state.currentExp && state.currentExp.model)))}</div>
-        ${isNext ? `<span class="next-pill">Als Nächstes dran</span>` : ""}
+        ${isNext ? `<span class="next-pill">${escapeHtml(t("ins.nextUp"))}</span>` : ""}
       </div>
     </div>
 
     <div class="inspector-stats-grid">
-      <div class="mini-stat"><span class="mini-stat-label">Züge</span><span class="mini-stat-val mono">${agent.turns_completed}</span></div>
-      <div class="mini-stat"><span class="mini-stat-label">Brett</span><span class="mini-stat-val mono">${boardCount}</span></div>
-      <div class="mini-stat"><span class="mini-stat-label">Privat</span><span class="mini-stat-val mono">${dmCount}</span></div>
-      <div class="mini-stat"><span class="mini-stat-label">Dokument</span><span class="mini-stat-val mono">${docCount}</span></div>
+      <div class="mini-stat"><span class="mini-stat-label">${escapeHtml(t("ins.turns"))}</span><span class="mini-stat-val mono">${agent.turns_completed}</span></div>
+      <div class="mini-stat"><span class="mini-stat-label">${escapeHtml(t("ins.board"))}</span><span class="mini-stat-val mono">${boardCount}</span></div>
+      <div class="mini-stat"><span class="mini-stat-label">${escapeHtml(t("ins.private"))}</span><span class="mini-stat-val mono">${dmCount}</span></div>
+      <div class="mini-stat"><span class="mini-stat-label">${escapeHtml(t("ins.document"))}</span><span class="mini-stat-val mono">${docCount}</span></div>
     </div>
 
     <div class="inspector-section">
@@ -166,16 +170,16 @@ function renderAgentInspector(agentName) {
     </div>
 
     <div class="inspector-section">
-      <div class="inspector-kicker">Letzte Aktionen</div>
+      <div class="inspector-kicker">${escapeHtml(t("ins.recent"))}</div>
       <div class="inspector-activity-list">${recentHtml}</div>
     </div>
 
     <div class="inspector-section">
-      <div class="inspector-kicker">Modell &amp; Verbrauch</div>
+      <div class="inspector-kicker">${escapeHtml(t("ins.usage"))}</div>
       <dl class="inspector-dl">
-        <div><dt>Modell-ID</dt><dd class="mono break-all">${escapeHtml(agent.model || "—")}</dd></div>
-        <div><dt>Tokens In / Out</dt><dd class="mono">${agent.prompt_tokens} / ${agent.completion_tokens}</dd></div>
-        <div><dt>Kosten</dt><dd class="mono">${formatCost(agent.total_cost_usd)}</dd></div>
+        <div><dt>${escapeHtml(t("ins.modelId"))}</dt><dd class="mono break-all">${escapeHtml(agent.model || "—")}</dd></div>
+        <div><dt>${escapeHtml(t("ins.tokens"))}</dt><dd class="mono">${agent.prompt_tokens} / ${agent.completion_tokens}</dd></div>
+        <div><dt>${escapeHtml(t("ins.cost"))}</dt><dd class="mono">${formatCost(agent.total_cost_usd)}</dd></div>
       </dl>
     </div>
   `;
@@ -184,11 +188,11 @@ function renderAgentInspector(agentName) {
 function renderEdgeInspector(edgeData) {
   if (!edgeData) return renderExperimentInspector();
   const kindLabels = {
-    direct: "Direktnachrichten (Privat)",
-    board: "Nachrichtenbrett (Öffentlich)",
-    document: "Dokumentbeiträge",
-    human: "Menschliche Eingriffe",
-    tool: "Werkzeugaufrufe",
+    direct: t("ins.edgeDirect"),
+    board: t("ins.edgeBoard"),
+    document: t("ins.edgeDoc"),
+    human: t("ins.edgeHuman"),
+    tool: t("ins.edgeTool"),
   };
   const msgIds = new Set(edgeData.messageIds || []);
   const msgs = state.messages.filter((m) => msgIds.has(m.id)).slice().reverse();
@@ -204,17 +208,17 @@ function renderEdgeInspector(edgeData) {
           `;
         })
         .join("")
-    : `<p class="muted-text">Keine Nachrichten für diese Verbindung.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("ins.noEdgeMsgs"))}</p>`;
 
   return `
     <div class="inspector-section">
-      <div class="inspector-kicker">Gemessene Verbindung</div>
+      <div class="inspector-kicker">${escapeHtml(t("ins.measuredEdge"))}</div>
       <h3 class="inspector-title">${escapeHtml(edgeData.source)} → ${escapeHtml(edgeData.target)}</h3>
       <div class="inspector-meta-line">${escapeHtml(kindLabels[edgeData.kind] || edgeData.kind)} · <strong>${edgeData.count}×</strong></div>
     </div>
-    <div class="inspector-hint">Reine Messgröße aus dem Nachrichtenprotokoll (keine KI-Interpretation wie Vertrauen oder Einfluss).</div>
+    <div class="inspector-hint">${escapeHtml(t("ins.edgeDisclaimer"))}</div>
     <div class="inspector-section">
-      <div class="inspector-kicker">Nachrichten (${msgs.length})</div>
+      <div class="inspector-kicker">${escapeHtml(t("ins.messages", { n: msgs.length }))}</div>
       <div class="inspector-activity-list">${listHtml}</div>
     </div>
   `;
@@ -233,50 +237,50 @@ function renderMessageInspector(msgId, isToolMode = false) {
     return `
       <div class="inspector-section">
         <div class="inspector-kicker-row">
-          <span class="inspector-kicker">Werkzeugaufruf · Runde ${msg.round_num}</span>
-          <button class="icon-btn icon-btn-sm" type="button" data-copy-msg="${msg.id}" title="Ausgabe kopieren">${icon("copy", 13)}</button>
+          <span class="inspector-kicker">${escapeHtml(t("ins.toolHeader", { r: msg.round_num }))}</span>
+          <button class="icon-btn icon-btn-sm" type="button" data-copy-msg="${msg.id}" title="${escapeHtml(t("ins.copyOut"))}">${icon("copy", 13)}</button>
         </div>
         <div class="inspector-focus mono">${escapeHtml(msg.recipient || "Agent")} · ${escapeHtml(formatTime(msg.created_at))}</div>
       </div>
       <div class="inspector-section">
-        <div class="inspector-kicker">Befehl / Anfrage</div>
+        <div class="inspector-kicker">${escapeHtml(t("ins.command"))}</div>
         <pre class="inspector-notes">${escapeHtml(cmd)}</pre>
       </div>
       <div class="inspector-section">
-        <div class="inspector-kicker">Ergebnis</div>
-        <pre class="inspector-notes inspector-tool-out">${escapeHtml(out || "(keine Ausgabe)")}</pre>
+        <div class="inspector-kicker">${escapeHtml(t("ins.output"))}</div>
+        <pre class="inspector-notes inspector-tool-out">${escapeHtml(out || t("ins.noOutput"))}</pre>
       </div>
     `;
   }
 
   const kindLabel =
     msg.kind === "direct"
-      ? `Direktnachricht → ${msg.recipient}`
+      ? t("ins.kindDirect", { r: msg.recipient })
       : msg.kind === "human"
       ? msg.recipient
-        ? `Geheim: Mensch → ${msg.recipient}`
-        : "Mensch → Alle"
+        ? t("ins.kindHumanPriv", { r: msg.recipient })
+        : t("ins.kindHumanAll")
       : msg.kind === "system"
-      ? "Systemmeldung"
-      : "Nachrichtenbrett";
+      ? t("ins.kindSystem")
+      : t("ins.kindBoard");
 
-  const canReply = msg.sender && msg.sender !== "System" && msg.sender !== "Tool" && msg.sender !== "Mensch" && state.agents.has(msg.sender);
+  const canReply = msg.sender && msg.sender !== "System" && msg.sender !== "Tool" && msg.sender !== "Mensch" && msg.sender !== "Human" && state.agents.has(msg.sender);
 
   return `
     <div class="inspector-section">
       <div class="inspector-kicker-row">
-        <span class="inspector-kicker">Nachricht · #${msg.id}</span>
-        <button class="icon-btn icon-btn-sm" type="button" data-copy-msg="${msg.id}" title="Nachricht kopieren">${icon("copy", 13)}</button>
+        <span class="inspector-kicker">${escapeHtml(t("ins.msgHeader", { id: msg.id }))}</span>
+        <button class="icon-btn icon-btn-sm" type="button" data-copy-msg="${msg.id}" title="${escapeHtml(t("ins.copyMsg"))}">${icon("copy", 13)}</button>
       </div>
       <h3 class="inspector-title">${escapeHtml(msg.sender)}</h3>
-      <div class="inspector-meta-line">${escapeHtml(kindLabel)} · Runde ${msg.round_num} · ${escapeHtml(formatTime(msg.created_at))}</div>
+      <div class="inspector-meta-line">${escapeHtml(kindLabel)} · R${msg.round_num} · ${escapeHtml(formatTime(msg.created_at))}</div>
     </div>
     <div class="inspector-section">
       <div class="inspector-msg-body">${escapeHtml(msg.content)}</div>
     </div>
     <div class="inspector-actions">
-      <button class="btn btn-secondary btn-sm" type="button" data-quote-msg="${msg.id}">${icon("quote", 13)} Zitieren</button>
-      ${canReply ? `<button class="btn btn-secondary btn-sm" type="button" data-reply-agent="${escapeHtml(msg.sender)}">${icon("reply", 13)} Privat antworten</button>` : ""}
+      <button class="btn btn-secondary btn-sm" type="button" data-quote-msg="${msg.id}">${icon("quote", 13)} ${escapeHtml(t("ins.quote"))}</button>
+      ${canReply ? `<button class="btn btn-secondary btn-sm" type="button" data-reply-agent="${escapeHtml(msg.sender)}">${icon("reply", 13)} ${escapeHtml(t("ins.replyPriv"))}</button>` : ""}
     </div>
   `;
 }

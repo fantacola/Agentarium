@@ -11,18 +11,18 @@ from app.sandbox import (
 
 def _format_document_for_prompt(document_sections: list[dict[str, Any]], max_chars: int = 28000) -> str:
     if not document_sections:
-        return "(Noch leer — noch keine Abschnitte gespeichert.)"
+        return "(Empty — no sections saved yet.)"
 
     # 1) Compact Table of Contents so every section is always visible
-    toc_lines = ["INHALTSVERZEICHNIS (alle gespeicherten Abschnitte):"]
+    toc_lines = ["TABLE OF CONTENTS (all saved sections):"]
     for sec in document_sections:
         content = str(sec.get("content") or "")
         words = len(content.split())
         toc_lines.append(
             f"- [{sec.get('order_index', 100)}] key=\"{sec.get('section_key', '')}\" | "
-            f"{sec.get('title', '')} (v{sec.get('version', 1)}, {sec.get('author', '')}, {words} W.)"
+            f"{sec.get('title', '')} (v{sec.get('version', 1)}, {sec.get('author', '')}, {words}w)"
         )
-    toc_block = "\n".join(toc_lines) + "\n\nVOLLTEXT (neueste Änderungen haben Priorität):\n"
+    toc_block = "\n".join(toc_lines) + "\n\nFULL TEXT (newest updates prioritized):\n"
 
     # 2) Prioritize full text for most recently updated sections
     by_recency = sorted(
@@ -39,7 +39,7 @@ def _format_document_for_prompt(document_sections: list[dict[str, Any]], max_cha
         words = len(content.split())
         header = (
             f"### [{sec.get('order_index', 100)}] key=\"{key}\" | "
-            f"{sec.get('title', '')} (v{sec.get('version', 1)}, {sec.get('author', '')}, {words} Wörter)"
+            f"{sec.get('title', '')} (v{sec.get('version', 1)}, {sec.get('author', '')}, {words} words)"
         )
         block = f"{header}\n{content}\n"
         if used + len(block) <= budget:
@@ -47,11 +47,11 @@ def _format_document_for_prompt(document_sections: list[dict[str, Any]], max_cha
             used += len(block)
         elif budget - used > 300:
             rem = budget - used
-            included_blocks[key] = f"{header}\n{content[:rem]}\n... [gekürzt — älterer Abschnitt]\n"
+            included_blocks[key] = f"{header}\n{content[:rem]}\n... [truncated — older section]\n"
             used = budget
         else:
             included_blocks[key] = (
-                f"{header}\n[Älterer Abschnitt aus Platzgründen ausgeblendet — siehe Inhaltsverzeichnis]\n"
+                f"{header}\n[Older section omitted for context budget — see table of contents]\n"
             )
 
     # 3) Present sections back in logical document order
@@ -109,50 +109,58 @@ def build_agent_messages(
         tool_schema_line = ""
         sandbox_user_block = ""
 
+    neutral_prompt = bool(experiment.get("neutral_prompt", False))
+    interaction_rule = (
+        "- You decide freely whether and how to respond to other agents or the human — "
+        "cooperation, disagreement, silence, or independent action are all equally valid.\n"
+        if neutral_prompt
+        else "- Actively respond to contributions from other agents and the human, ask questions, critique constructively, and build solutions together.\n"
+    )
+
     system_prompt = (
-        f"Du bist {agent_name} in einem Experiment zur emergenten Zusammenarbeit mehrerer gleichberechtigter KI-Agenten.\n"
-        f"Weitere beteiligte Agenten: {peer_list}.\n"
-        "Zusätzlich beobachtet ein 'Mensch' das Gespräch und kann Nachrichten senden.\n\n"
-        "Rahmenbedingungen:\n"
-        "- Du hast keine vorgegebene Rolle. Entscheide selbst, welche Ideen, Aufgaben, Strukturen oder Rückmeldungen sinnvoll sind.\n"
-        "- Antworte in der Sprache des Experimentauftrags (z. B. Englisch oder Deutsch).\n"
-        "- Reagiere aktiv auf Beiträge anderer Agenten und des Menschen, stelle Fragen, kritisiere konstruktiv und baue gemeinsam Lösungen auf.\n"
+        f"You are {agent_name} in an experiment observing emergent behavior across equal AI agents.\n"
+        f"Other participating agents: {peer_list}.\n"
+        "A 'Human' observer can also watch and send messages.\n\n"
+        "Guidelines:\n"
+        "- You have no pre-assigned role. Decide for yourself which ideas, tasks, structures, or feedback make sense.\n"
+        "- Respond in the language of the experiment prompt (e.g., English or German).\n"
+        f"{interaction_rule}"
         f"{tool_rule_line}"
-        "- Ihr teilt ein **Gemeinsames Dokument** (Markdown, gespeichert über `document_updates`). Nur Inhalte, die tatsächlich über `document_updates` gespeichert wurden, zählen als erstelltes Ergebnis.\n"
-        "- Behaupte niemals, ein Abschnitt, Beispiel, Übung oder Code sei fertig oder geliefert, solange der Inhalt nicht tatsächlich im Gemeinsamen Dokument steht.\n"
-        "- Halte `board_message` kompakt für Abstimmung/Diskussion (~50-120 Wörter) und nutze den Großteil des Platzes für echte, ausformulierte Inhalte in `document_updates`.\n"
-        "- Deine eigenen Arbeitsnotizen (working_notes) bleiben für dich über Runden hinweg gespeichert und sind für andere Agenten nicht sichtbar.\n\n"
-        "Halte die gesamte JSON-Antwort innerhalb des Ausgabetoken-Limits und schließe sie sauber mit '}' ab.\n"
-        "Antworte ausschließlich als JSON-Objekt mit genau dieser Feldreihenfolge:\n"
+        "- You share a **Shared Document** (Markdown, updated via `document_updates`). Only content saved via `document_updates` counts as a produced artifact.\n"
+        "- Never claim a section, example, exercise, or code is complete unless it is actually stored in the Shared Document.\n"
+        "- Keep `board_message` concise for coordination/discussion (~50-120 words) and use `document_updates` for substantial content.\n"
+        "- Your personal `working_notes` persist across rounds and remain invisible to all other agents.\n\n"
+        "Keep the entire JSON response within the output token limit and close it cleanly with '}'.\n"
+        "Respond strictly as a JSON object with this exact field order:\n"
         "{\n"
-        '  "status_note": "Kurze Statuszeile zu deinem Fokus (max. 100 Zeichen)",\n'
-        '  "working_notes": "Deine aktualisierten persönlichen Arbeitsnotizen (Stichpunkte, max. ~100 Wörter)",\n'
-        '  "direct_messages": [{"to": "Agent-X", "content": "Kurze gezielte Nachricht (optional, max. 2 Einträge)"}],\n'
+        '  "status_note": "Short status line describing your focus (max 100 chars)",\n'
+        '  "working_notes": "Your updated personal working notes (bullet points, max ~100 words)",\n'
+        '  "direct_messages": [{"to": "Agent-X", "content": "Short targeted private message (optional, max 2 items)"}],\n'
         f"{tool_schema_line}"
-        '  "board_message": "Kompakter Beitrag für das Nachrichtenbrett (~50-120 Wörter)",\n'
-        '  "document_updates": [{"section_key": "1-einstieg", "title": "1. Titel", "order_index": 10, "mode": "replace", "content": "Ausformulierter Markdown-Inhalt"}],\n'
+        '  "board_message": "Concise message for the public board (~50-120 words)",\n'
+        '  "document_updates": [{"section_key": "1-intro", "title": "1. Title", "order_index": 10, "mode": "replace", "content": "Full Markdown content"}],\n'
         '  "pass_turn": false,\n'
         '  "wants_to_continue": true\n'
         "}\n"
-        "- Du darfst bewusst abwarten: Wenn du in diesem Zug nichts Substanzielles beitragen musst, setze \"pass_turn\": true (mit leerer board_message und leeren Updates), statt reine Fülltexte zu schreiben.\n"
-        "Hinweis zu `document_updates`: `mode` ist:\n"
-        "  - \"replace\": Abschnitt anlegen oder komplett ersetzen (`content`)\n"
-        "  - \"append\": Text an bestehenden Abschnitt anhängen (`content`)\n"
-        "  - \"patch\": gezielte kleine Änderung ohne Neuschreiben (`find` = exakte bisherige Textstelle, `replace_with` = neuer Text)\n"
-        "  - \"delete\": überholten Abschnitt entfernen (nur `section_key` nötig)\n"
-        "Überarbeite bestehende Abschnitte unter demselben `section_key` (bevorzugt per `patch` für kleine Änderungen), statt für jeden Entwurf oder jedes Votum neue Abschnittsnummern anzulegen. "
-        "Diskussion und Abstimmung gehören in `board_message`, nicht als eigene Dokumentabschnitte. "
-        "Schreibe keine Versionsnummern in `title` und wiederhole `title` nicht als `##`-Überschrift im `content`. "
-        "Setze `wants_to_continue: false`, sobald du keinen substanziellen neuen Beitrag mehr hast (keine reinen Dankes- oder Bestätigungsrunden). "
-        "Wenn du in einem Zug keinen Abschnitt änderst, setze `document_updates: []`."
+        "- You may consciously wait: if you have nothing substantive to add this turn, set \"pass_turn\": true (with empty board_message and empty updates) instead of posting filler.\n"
+        "`document_updates` `mode` options:\n"
+        "  - \"replace\": create or fully replace a section (`content`)\n"
+        "  - \"append\": append text to an existing section (`content`)\n"
+        "  - \"patch\": targeted edit without rewriting (`find` = exact existing text, `replace_with` = new text)\n"
+        "  - \"delete\": remove an obsolete section (only `section_key` needed)\n"
+        "Revise existing sections under the same `section_key` (prefer `patch` for small edits) rather than creating new section numbers for every draft. "
+        "Discussion and votes belong in `board_message`, not as document sections. "
+        "Do not put version numbers in `title` and do not repeat `title` as a `##` heading inside `content`. "
+        "Set `wants_to_continue: false` once you have no substantive new contribution left. "
+        "If you do not modify a section this turn, set `document_updates: []`."
     )
 
     peer_status_lines = [
-        f"- {a['name']}: Status={a['status']}, Fokus={a['status_note'] or '—'}, Züge={a['turns_completed']}"
+        f"- {a['name']}: status={a['status']}, focus={a['status_note'] or '—'}, turns={a['turns_completed']}"
         for a in all_agents
         if a["name"] != agent_name
     ]
-    peer_summary = "\n".join(peer_status_lines) if peer_status_lines else "(keine)"
+    peer_summary = "\n".join(peer_status_lines) if peer_status_lines else "(none)"
 
     # Compact older history (>16 messages back) while keeping the last 16 messages verbatim
     def _tag_msg(m: dict[str, Any]) -> str:
@@ -160,29 +168,29 @@ def build_agent_messages(
         recipient = m.get("recipient")
         kind = m["kind"]
         if kind == "direct":
-            return f"[Direkt: {sender} → {recipient}]"
+            return f"[Direct: {sender} → {recipient}]"
         if kind == "human":
             if recipient:
-                return f"[GEHEIME DIREKTNACHRICHT · Mensch → nur an dich ({recipient})]"
-            return "[Mensch → Alle]"
+                return f"[SECRET DIRECT MESSAGE · Human → only to you ({recipient})]"
+            return "[Human → All]"
         if kind == "system":
             return "[System]"
-        return f"[Brett · {sender}]"
+        return f"[Board · {sender}]"
 
     older_msgs = visible_messages[:-16] if len(visible_messages) > 16 else []
     recent_msgs = visible_messages[-16:]
     formatted_messages: list[str] = []
     if older_msgs:
-        formatted_messages.append("— ÄLTERER VERLAUF (kompakt) —")
+        formatted_messages.append("— EARLIER HISTORY (compact) —")
         for m in older_msgs[-24:]:
             snippet = " ".join(str(m.get("content") or "").split())
             if len(snippet) > 110:
                 snippet = snippet[:107] + "…"
             formatted_messages.append(f"(R{m['round_num']}) {_tag_msg(m)}: {snippet}")
-        formatted_messages.append("— AKTUELLE NACHRICHTEN (Volltext) —")
+        formatted_messages.append("— RECENT MESSAGES (full text) —")
     for m in recent_msgs:
         formatted_messages.append(f"(R{m['round_num']}) {_tag_msg(m)}: {m['content']}")
-    transcript = "\n".join(formatted_messages) if formatted_messages else "(Noch keine Nachrichten.)"
+    transcript = "\n".join(formatted_messages) if formatted_messages else "(No messages yet.)"
 
     received_dms = [
         m
@@ -193,31 +201,31 @@ def build_agent_messages(
     if received_dms:
         inbox_lines = []
         for dm in received_dms[-12:]:
-            dm_sender = "Mensch (geheim)" if dm["kind"] == "human" else str(dm.get("sender") or "")
+            dm_sender = "Human (secret)" if dm["kind"] == "human" else str(dm.get("sender") or "")
             dm_content = str(dm.get("content") or "")[:1200]
-            inbox_lines.append(f"- (R{dm['round_num']}) von {dm_sender}: {dm_content}")
+            inbox_lines.append(f"- (R{dm['round_num']}) from {dm_sender}: {dm_content}")
         inbox_text = "\n".join(inbox_lines)
     else:
-        inbox_text = "(Keine empfangenen Direktnachrichten.)"
+        inbox_text = "(No received direct messages.)"
 
-    own_notes = agent.get("working_notes") or "(Noch keine eigenen Arbeitsnotizen.)"
+    own_notes = agent.get("working_notes") or "(No working notes yet.)"
     doc_text = _format_document_for_prompt(document_sections or [])
     mode_note = (
-        "MODUS: Simultan — alle Agenten entscheiden gleichzeitig auf demselben Runden-Ausgangszustand.\n"
+        "MODE: Simultaneous — all agents decide concurrently on the same frozen round-start state.\n"
         if str(experiment.get("execution_mode") or "") == "simultaneous"
         else ""
     )
     user_prompt = (
         f"EXPERIMENT: {experiment['title']}\n"
         f"{mode_note}"
-        f"AUFTRAG:\n{experiment['prompt']}\n\n"
-        f"AKTUELLE RUNDE: {round_num}\n"
-        f"ANDERE AGENTEN (nur Status, keine fremden Notizen):\n{peer_summary}\n\n"
-        f"DEINE BISHERIGEN ARBEITSNOTIZEN:\n{own_notes}\n\n"
-        f"AKTUELLES GEMEINSAMES DOKUMENT (tatsächlicher Stand):\n{doc_text}{sandbox_user_block}\n\n"
-        f"DEINE EMPFANGENEN DIREKTNACHRICHTEN (Posteingang — nur für dich sichtbar):\n{inbox_text}\n\n"
-        f"FÜR DICH SICHTBARER NACHRICHTENVERLAUF:\n{transcript}\n\n"
-        "Erzeuge jetzt deinen nächsten Beitrag als valides JSON-Objekt."
+        f"PROMPT:\n{experiment['prompt']}\n\n"
+        f"CURRENT ROUND: {round_num}\n"
+        f"OTHER AGENTS (status only, no private notes):\n{peer_summary}\n\n"
+        f"YOUR WORKING NOTES:\n{own_notes}\n\n"
+        f"CURRENT SHARED DOCUMENT:\n{doc_text}{sandbox_user_block}\n\n"
+        f"YOUR RECEIVED DIRECT MESSAGES (Inbox — visible only to you):\n{inbox_text}\n\n"
+        f"VISIBLE MESSAGE HISTORY:\n{transcript}\n\n"
+        "Produce your next turn now as a valid JSON object."
     )
 
     return [

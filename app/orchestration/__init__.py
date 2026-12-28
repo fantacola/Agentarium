@@ -13,7 +13,6 @@ from app.orchestration.engine import STOP_REASON_MESSAGES, ExperimentManager
 from app.orchestration.parser import parse_agent_output
 from app.orchestration.strategies import (
     ExecutionStrategy,
-    ParallelRoundStrategy,
     SequentialStrategy,
 )
 
@@ -22,7 +21,6 @@ __all__ = [
     "EventBus",
     "ExecutionStrategy",
     "ExperimentManager",
-    "ParallelRoundStrategy",
     "RunContext",
     "STOP_REASON_MESSAGES",
     "SequentialStrategy",

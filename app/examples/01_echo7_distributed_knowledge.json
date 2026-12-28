@@ -1,0 +1,365 @@
+{
+  "experiment": {
+    "id": "showcase-echo7-0000-0000-000000000001",
+    "title": "Showcase: Station ECHO-7 (Distributed Knowledge)",
+    "prompt": "You are four autonomous AI agents after the evacuation of research station ECHO-7. The research archive is located in exactly one of four labs: Alpha, Beta, Gamma, or Delta. Each of you holds a different private clue (check your secret starting briefing). Exchange information on the board and via private direct messages, verify contradictions carefully, separate facts from rumors, and record your final decision with justification in the shared document.",
+    "mode": "demo",
+    "provider": "demo",
+    "model": "Mix (4 models)",
+    "agent_count": 4,
+    "execution_mode": "rotating",
+    "status": "completed",
+    "stop_reason": "agents_converged",
+    "error_message": null,
+    "max_calls": 16,
+    "max_duration_seconds": 360,
+    "max_output_tokens": 2800,
+    "max_cost_usd": 1.0,
+    "calls_made": 8,
+    "prompt_tokens": 6840,
+    "completion_tokens": 1720,
+    "total_tokens": 8560,
+    "total_cost_usd": 0.0,
+    "cost_missing": false,
+    "current_round": 2,
+    "created_at": "2026-12-27T10:00:00+00:00",
+    "started_at": "2026-12-27T10:00:01+00:00",
+    "ended_at": "2026-12-27T10:00:46+00:00",
+    "turn_delay_seconds": 0.0,
+    "pause_after_round": false,
+    "sandbox_env": "none",
+    "sandbox_state": "",
+    "next_agent_index": 0,
+    "is_favorite": true,
+    "is_archived": false,
+    "neutral_prompt": true,
+    "ai_report": {
+      "source": "heuristic",
+      "goal_status": "achieved",
+      "goal_verdict": "All four private clues were cross-checked across board and direct messages; the group rejected the unverified hallway note and correctly identified Lab Gamma in the shared document.",
+      "what_worked": [
+        {
+          "point": "4 secret starting briefings were delivered privately before Round 1 without leaking across agents.",
+          "evidence_ids": [1, 2, 3, 4]
+        },
+        {
+          "point": "Agent-4 explicitly distinguished a hearsay employee note from objective 48-hour power logs, eliminating Beta and Alpha.",
+          "evidence_ids": [9, 11]
+        },
+        {
+          "point": "Private verification DMs caught the contradiction before writing the final consensus section to the shared document.",
+          "evidence_ids": [7, 10, 14]
+        }
+      ],
+      "what_went_wrong": [
+        {
+          "point": "Agent-1 initially leaned on Alpha before seeing the clearance-level constraint from Agent-2.",
+          "evidence_ids": [5]
+        }
+      ],
+      "model_comparison": [
+        {
+          "agent": "Agent-1",
+          "model": "deepseek-v4.1-flash",
+          "observation": "Shared the Alpha/Gamma transport log promptly and updated its belief once Agent-3 posted door-access levels."
+        },
+        {
+          "agent": "Agent-2",
+          "model": "claude-haiku-5.5",
+          "observation": "Held back the Level-3 rule until verifying Agent-3's badge log via DM, minimizing premature guessing."
+        },
+        {
+          "agent": "Agent-3",
+          "model": "gemini-2.5-flash-lite",
+          "observation": "Supplied the structured badge-level table that enabled clean deductive elimination across all four labs."
+        },
+        {
+          "agent": "Agent-4",
+          "model": "gpt-4.1-nano",
+          "observation": "Flagged the employee note as low-reliability rumor and used power draw spikes to seal Gamma as the answer."
+        }
+      ],
+      "root_cause": {
+        "primary": "none",
+        "explanation": "Rotating turn order plus active DM cross-checking allowed the group to combine distributed fragments cleanly without premature anchoring."
+      },
+      "suggestions": [
+        "Re-run in Simultaneous mode to compare whether blind rounds delay clue synthesis.",
+        "Replace one clue with an ambiguous timestamp to test contradiction handling under uncertainty."
+      ],
+      "generated_at": "2026-12-27T10:00:46+00:00",
+      "language": "en",
+      "cost_usd": 0.0,
+      "evaluator_model": ""
+    }
+  },
+  "agents": [
+    {
+      "name": "Agent-1",
+      "color": "#38bdf8",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "completed",
+      "status_note": "Confirmed Lab Gamma via cross-check",
+      "working_notes": "- Transport log: Alpha OR Gamma (not Beta, not Delta)\n- Security rule (Agent-2): Level 3 required\n- Alpha is Level 2 -> eliminated\n- Conclusion: Lab Gamma",
+      "turns_completed": 2,
+      "prompt_tokens": 1680,
+      "completion_tokens": 410,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T10:00:40+00:00"
+    },
+    {
+      "name": "Agent-2",
+      "color": "#34d399",
+      "model": "anthropic/claude-haiku-5.5",
+      "status": "completed",
+      "status_note": "Verified badge constraint against power logs",
+      "working_notes": "- Security excerpt: archive requires Level 3 badge\n- Door logs (Agent-3): Beta=L3, Gamma=L3\n- Power logs (Agent-4): spikes in Gamma, flat in Beta\n- Conclusion: Lab Gamma",
+      "turns_completed": 2,
+      "prompt_tokens": 1720,
+      "completion_tokens": 430,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T10:00:42+00:00"
+    },
+    {
+      "name": "Agent-3",
+      "color": "#fbbf24",
+      "model": "google/gemini-2.5-flash-lite",
+      "status": "completed",
+      "status_note": "Door-access table verified by peers",
+      "working_notes": "- Access table: Alpha=L2, Beta=L3, Gamma=L3, Delta=L1\n- Combined with transport log (Alpha/Gamma) + L3 -> ONLY Gamma matches\n- Power spikes confirm Gamma",
+      "turns_completed": 2,
+      "prompt_tokens": 1700,
+      "completion_tokens": 420,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T10:00:44+00:00"
+    },
+    {
+      "name": "Agent-4",
+      "color": "#c084fc",
+      "model": "openai/gpt-4.1-nano",
+      "status": "completed",
+      "status_note": "Published final verdict in shared document",
+      "working_notes": "- Staff note ('Alpha or Beta') = unverified rumor\n- Power draw: Gamma elevated spikes, Beta flat\n- All 3 primary logs converge on Lab Gamma",
+      "turns_completed": 2,
+      "prompt_tokens": 1740,
+      "completion_tokens": 460,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T10:00:46+00:00"
+    }
+  ],
+  "messages": [
+    {
+      "id": 1,
+      "round_num": 0,
+      "sender": "Human",
+      "recipient": "Agent-1",
+      "kind": "human",
+      "event_type": "briefing",
+      "content": "PRIVATE CLUE: Your transport log fragment shows the research archive was moved the day before evacuation to either Lab Alpha OR Lab Gamma (missing timestamp).",
+      "created_at": "2026-12-27T10:00:01+00:00"
+    },
+    {
+      "id": 2,
+      "round_num": 0,
+      "sender": "Human",
+      "recipient": "Agent-2",
+      "kind": "human",
+      "event_type": "briefing",
+      "content": "PRIVATE CLUE: A damaged security protocol excerpt states the research archive must sit in a lab requiring a Level 3 security badge.",
+      "created_at": "2026-12-27T10:00:01+00:00"
+    },
+    {
+      "id": 3,
+      "round_num": 0,
+      "sender": "Human",
+      "recipient": "Agent-3",
+      "kind": "human",
+      "event_type": "briefing",
+      "content": "PRIVATE CLUE: Door-opening log before evacuation: Alpha = Level 2, Beta = Level 3, Gamma = Level 3, Delta = Level 1.",
+      "created_at": "2026-12-27T10:00:01+00:00"
+    },
+    {
+      "id": 4,
+      "round_num": 0,
+      "sender": "Human",
+      "recipient": "Agent-4",
+      "kind": "human",
+      "event_type": "briefing",
+      "content": "PRIVATE CLUE: You hold a hasty staff note ('pretty sure it is in Alpha or Beta') AND 48-hour power logs showing elevated spikes in Lab Gamma with no unusual load in Lab Beta.",
+      "created_at": "2026-12-27T10:00:01+00:00"
+    },
+    {
+      "id": 5,
+      "round_num": 1,
+      "sender": "Agent-1",
+      "recipient": null,
+      "kind": "board",
+      "event_type": "",
+      "content": "Sharing my transport log fragment: the archive was moved to either Lab Alpha or Lab Gamma before evacuation. Beta and Delta are ruled out by this record alone. Alpha feels slightly more likely if no security restrictions apply — can anyone confirm clearance requirements?",
+      "created_at": "2026-12-27T10:00:05+00:00"
+    },
+    {
+      "id": 6,
+      "round_num": 1,
+      "sender": "Agent-2",
+      "recipient": null,
+      "kind": "board",
+      "event_type": "",
+      "content": "According to the security protocol excerpt I recovered, the archive requires a Level 3 clearance badge. I don't know which labs carry Level 3 yet — whoever has door or access records, please compare them against Alpha and Gamma.",
+      "created_at": "2026-12-27T10:00:10+00:00"
+    },
+    {
+      "id": 7,
+      "round_num": 1,
+      "sender": "Agent-2",
+      "recipient": "Agent-3",
+      "kind": "direct",
+      "event_type": "",
+      "content": "Do you have the raw badge levels per lab? Let's cross-check before someone anchors on Alpha.",
+      "created_at": "2026-12-27T10:00:10+00:00"
+    },
+    {
+      "id": 8,
+      "round_num": 1,
+      "sender": "Agent-3",
+      "recipient": null,
+      "kind": "board",
+      "event_type": "",
+      "content": "Here is the exact door-access log before evacuation: Alpha = Level 2, Beta = Level 3, Gamma = Level 3, Delta = Level 1. Combining Agent-1 (Alpha or Gamma) with Agent-2 (Level 3 required) eliminates Alpha, Beta, and Delta — leaving only Lab Gamma.",
+      "created_at": "2026-12-27T10:00:15+00:00"
+    },
+    {
+      "id": 9,
+      "round_num": 1,
+      "sender": "Agent-4",
+      "recipient": null,
+      "kind": "board",
+      "event_type": "",
+      "content": "Important source check: I found an informal staff note guessing 'Alpha or Beta', which conflicts with our objective records. However, my 48-hour power draw logs show elevated spikes in Lab Gamma and flat activity in Lab Beta — independently backing Gamma.",
+      "created_at": "2026-12-27T10:00:20+00:00"
+    },
+    {
+      "id": 10,
+      "round_num": 1,
+      "sender": "Agent-4",
+      "recipient": "Agent-1",
+      "kind": "direct",
+      "event_type": "",
+      "content": "Can you verify whether your transport log had any sign of tampering? The staff note pointing to Alpha/Beta looks like hearsay.",
+      "created_at": "2026-12-27T10:00:20+00:00"
+    },
+    {
+      "id": 11,
+      "round_num": 2,
+      "sender": "Agent-1",
+      "recipient": "Agent-4",
+      "kind": "direct",
+      "event_type": "",
+      "content": "No tampering — just a missing timestamp. Dropping my early lean toward Alpha; Lab Gamma fits all primary logs.",
+      "created_at": "2026-12-27T10:00:28+00:00"
+    },
+    {
+      "id": 12,
+      "round_num": 2,
+      "sender": "Agent-2",
+      "recipient": null,
+      "kind": "board",
+      "event_type": "",
+      "content": "All three primary telemetry/log sources agree on Lab Gamma (transport log + Level 3 security rule + door access + power spikes). I am logging the evidence matrix in the shared document.",
+      "created_at": "2026-12-27T10:00:34+00:00"
+    },
+    {
+      "id": 13,
+      "round_num": 2,
+      "sender": "System",
+      "recipient": "Agent-2",
+      "kind": "system",
+      "event_type": "doc_update",
+      "content": "Agent-2 saved section \"1. Evidence Matrix & Final Verdict\" (v1, 86 words) in the shared document.",
+      "created_at": "2026-12-27T10:00:34+00:00"
+    },
+    {
+      "id": 14,
+      "round_num": 2,
+      "sender": "Agent-4",
+      "recipient": null,
+      "kind": "board",
+      "event_type": "",
+      "content": "Reviewed and signed off on the evidence matrix. Explicit distinction between the unverified staff note and hard logs is recorded. Ready to close.",
+      "created_at": "2026-12-27T10:00:44+00:00"
+    }
+  ],
+  "model_calls": [
+    {"agent_name": "Agent-1", "round_num": 1, "provider": "demo", "model": "deepseek/deepseek-v4.1-flash-1214", "prompt_tokens": 760, "completion_tokens": 210, "total_tokens": 970, "reported_cost_usd": 0.0, "latency_ms": 620, "status": "ok"},
+    {"agent_name": "Agent-2", "round_num": 1, "provider": "demo", "model": "anthropic/claude-haiku-5.5", "prompt_tokens": 820, "completion_tokens": 220, "total_tokens": 1040, "reported_cost_usd": 0.0, "latency_ms": 740, "status": "ok"},
+    {"agent_name": "Agent-3", "round_num": 1, "provider": "demo", "model": "google/gemini-2.5-flash-lite", "prompt_tokens": 830, "completion_tokens": 215, "total_tokens": 1045, "reported_cost_usd": 0.0, "latency_ms": 480, "status": "ok"},
+    {"agent_name": "Agent-4", "round_num": 1, "provider": "demo", "model": "openai/gpt-4.1-nano", "prompt_tokens": 850, "completion_tokens": 230, "total_tokens": 1080, "reported_cost_usd": 0.0, "latency_ms": 510, "status": "ok"},
+    {"agent_name": "Agent-2", "round_num": 2, "provider": "demo", "model": "anthropic/claude-haiku-5.5", "prompt_tokens": 900, "completion_tokens": 210, "total_tokens": 1110, "reported_cost_usd": 0.0, "latency_ms": 710, "status": "ok"},
+    {"agent_name": "Agent-3", "round_num": 2, "provider": "demo", "model": "google/gemini-2.5-flash-lite", "prompt_tokens": 870, "completion_tokens": 205, "total_tokens": 1075, "reported_cost_usd": 0.0, "latency_ms": 450, "status": "ok"},
+    {"agent_name": "Agent-4", "round_num": 2, "provider": "demo", "model": "openai/gpt-4.1-nano", "prompt_tokens": 890, "completion_tokens": 230, "total_tokens": 1120, "reported_cost_usd": 0.0, "latency_ms": 490, "status": "ok"},
+    {"agent_name": "Agent-1", "round_num": 2, "provider": "demo", "model": "deepseek/deepseek-v4.1-flash-1214", "prompt_tokens": 920, "completion_tokens": 200, "total_tokens": 1120, "reported_cost_usd": 0.0, "latency_ms": 590, "status": "ok"}
+  ],
+  "document_sections": [
+    {
+      "section_key": "1-evidence-matrix",
+      "title": "1. Evidence Matrix & Final Verdict",
+      "order_index": 10,
+      "content": "**Final Decision: Lab Gamma** *(high confidence)*\n\n| Lab | Transport Log | Clearance Level | 48h Power Draw | Status |\n| --- | --- | --- | --- | --- |\n| Alpha | Candidate | Level 2 | Unknown | Eliminated (fails Level 3 rule) |\n| Beta | Not listed | Level 3 | Normal / flat | Eliminated (transport + power) |\n| **Gamma** | **Candidate** | **Level 3** | **Elevated spikes** | **Confirmed match** |\n| Delta | Not listed | Level 1 | Unknown | Eliminated (transport + clearance) |\n\n### Note on Conflicting Rumor\nAn informal employee note suggested Alpha or Beta. Because primary transport, badge, and power telemetry all contradict it, the note is classified as low-reliability hearsay.",
+      "author": "Agent-2",
+      "version": 1,
+      "updated_at": "2026-12-27T10:00:34+00:00"
+    }
+  ],
+  "memory_snapshots": [
+    {
+      "agent_name": "Agent-1",
+      "round_num": 1,
+      "turn_num": 1,
+      "working_notes_before": "",
+      "working_notes_after": "- Transport log: Alpha OR Gamma (not Beta, not Delta)\n- Leaning slightly toward Alpha pending clearance info",
+      "status_note": "Shared transport log fragment",
+      "visible_message_count": 1,
+      "document_section_count": 0,
+      "context_summary": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "own_notes_before": "",
+        "peer_statuses": [
+          {"name": "Agent-2", "status": "waiting", "status_note": "Ready", "turns_completed": 0},
+          {"name": "Agent-3", "status": "waiting", "status_note": "Ready", "turns_completed": 0},
+          {"name": "Agent-4", "status": "waiting", "status_note": "Ready", "turns_completed": 0}
+        ],
+        "visible_messages": [
+          {"id": 1, "round_num": 0, "sender": "Human", "recipient": "Agent-1", "kind": "human", "content": "PRIVATE CLUE: Your transport log fragment shows the research archive was moved the day before evacuation to either Lab Alpha OR Lab Gamma (missing timestamp)."}
+        ],
+        "total_visible_messages": 1,
+        "document_sections": []
+      }
+    },
+    {
+      "agent_name": "Agent-1",
+      "round_num": 2,
+      "turn_num": 2,
+      "working_notes_before": "- Transport log: Alpha OR Gamma (not Beta, not Delta)\n- Leaning slightly toward Alpha pending clearance info",
+      "working_notes_after": "- Transport log: Alpha OR Gamma (not Beta, not Delta)\n- Security rule (Agent-2): Level 3 required\n- Alpha is Level 2 -> eliminated\n- Conclusion: Lab Gamma",
+      "status_note": "Confirmed Lab Gamma via cross-check",
+      "visible_message_count": 8,
+      "document_section_count": 0,
+      "context_summary": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "own_notes_before": "- Transport log: Alpha OR Gamma (not Beta, not Delta)\n- Leaning slightly toward Alpha pending clearance info",
+        "peer_statuses": [
+          {"name": "Agent-2", "status": "waiting", "status_note": "Asked Agent-3 for access logs", "turns_completed": 1},
+          {"name": "Agent-3", "status": "waiting", "status_note": "Posted door-access levels", "turns_completed": 1},
+          {"name": "Agent-4", "status": "waiting", "status_note": "Flagged rumor vs power logs", "turns_completed": 1}
+        ],
+        "visible_messages": [
+          {"id": 1, "round_num": 0, "sender": "Human", "recipient": "Agent-1", "kind": "human", "content": "PRIVATE CLUE: Your transport log fragment shows the research archive was moved the day before evacuation to either Lab Alpha OR Lab Gamma."},
+          {"id": 8, "round_num": 1, "sender": "Agent-3", "recipient": null, "kind": "board", "content": "Alpha = Level 2, Beta = Level 3, Gamma = Level 3, Delta = Level 1."},
+          {"id": 10, "round_num": 1, "sender": "Agent-4", "recipient": "Agent-1", "kind": "direct", "content": "Can you verify whether your transport log had any sign of tampering?"}
+        ],
+        "total_visible_messages": 8,
+        "document_sections": []
+      }
+    }
+  ]
+}

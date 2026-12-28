@@ -14,6 +14,21 @@ def _is_optics_prompt(prompt: str, title: str) -> bool:
     return any(k in haystack for k in keywords)
 
 
+def _is_english_prompt(prompt: str, title: str) -> bool:
+    txt = f" {title} {prompt} ".lower()
+    de_hits = sum(
+        1
+        for tok in (" und ", " der ", " die ", " das ", " ihr ", " euch ", " nicht ", " mit ", " für ", " über ", " auf ", " ein ", " eine ", "ß")
+        if tok in txt
+    )
+    en_hits = sum(
+        1
+        for tok in (" the ", " and ", " you ", " your ", " with ", " for ", " not ", " are ", " that ", " this ", " shared ", " agents ")
+        if tok in txt
+    )
+    return en_hits >= de_hits
+
+
 class DemoProvider(ModelProvider):
     """100% offline, zero-cost scripted provider demonstrating emergent collaboration."""
 
@@ -533,6 +548,130 @@ class DemoProvider(ModelProvider):
             "wants_to_continue": round_num < 2,
         }
 
+    def _generic_turn_en(
+        self,
+        agent_name: str,
+        agent_index: int,
+        round_num: int,
+        peer_names: list[str],
+        prompt: str,
+        latest_human: str | None,
+    ) -> dict[str, Any]:
+        topic = " ".join(prompt.split())
+        if len(topic) > 120:
+            topic = topic[:117] + "..."
+        next_peer = peer_names[agent_index % len(peer_names)] if peer_names else None
+        human_note = ""
+        human_prefix = ""
+        if latest_human:
+            snippet = latest_human[:140].strip()
+            human_prefix = f"Responding to Human (\"{snippet}\"): "
+            human_note = f"\n- Human input: {snippet}"
+
+        angles = [
+            "Clarify scope, assumptions & key constraints",
+            "Draft the core structure & decision rules",
+            "Explore concrete examples & edge cases",
+            "Cross-check contradictions & synthesize gaps",
+        ]
+        angle = angles[agent_index % len(angles)]
+
+        return {
+            "board_message": (
+                f"{human_prefix}[Offline Demo · Round {round_num}] For \"{topic}\", "
+                f"I'm focusing on: {angle}. "
+                "(Scripted offline demo response — connect Ollama or OpenRouter for live model behavior.)"
+            ),
+            "direct_messages": (
+                [{"to": next_peer, "content": f"How does your view align with my focus on '{angle}'?"}]
+                if (round_num == 1 and next_peer)
+                else []
+            ),
+            "working_notes": (
+                f"Demo notes ({agent_name}, Round {round_num}):\n"
+                f"- Topic: {topic}\n"
+                f"- Focus: {angle}" + human_note
+            ),
+            "status_note": f"Round {round_num}: {angle}"[:90],
+            "document_updates": (
+                [
+                    {
+                        "section_key": f"section-{agent_index + 1}",
+                        "title": f"{agent_index + 1}. {angle}",
+                        "order_index": (agent_index + 1) * 10,
+                        "mode": "replace",
+                        "content": (
+                            f"*(Offline demo section by {agent_name}, Round {round_num})*\n\n"
+                            f"Focus **{angle}** for: {topic}."
+                        ),
+                    }
+                ]
+                if round_num == 1
+                else []
+            ),
+            "wants_to_continue": round_num < 3,
+        }
+
+    def _optics_turn_en(
+        self,
+        agent_name: str,
+        agent_index: int,
+        round_num: int,
+        peer_names: list[str],
+        latest_human: str | None,
+    ) -> dict[str, Any]:
+        next_peer = peer_names[agent_index % len(peer_names)] if peer_names else None
+        slot = agent_index % 4
+        human_prefix = f"Incorporating Human input (\"{latest_human[:120]}\"): " if latest_human else ""
+        if round_num == 1:
+            entries = [
+                (
+                    "Proposed lifeguard beach analogy",
+                    "- Lead with intuition: shortest path != fastest path\n- Lifeguard runs faster on sand (v1) than swimming (v2)",
+                    "We should ground intuition before formulas: a lifeguard runs faster on sand (v1) than swimming (v2), so the straight line isn't the fastest route. Light bends analogously to minimize (or make stationary) travel time.",
+                    "Ask whether you can turn the beach path into T(x)!",
+                    {"section_key": "1-intuition", "title": "1. Intuition: Why Does Light Bend?", "order_index": 10, "mode": "replace", "content": "Imagine a lifeguard on a beach: running on sand (`v1`) is faster than swimming (`v2`). The straight line is **not** the fastest path. According to **Fermat's principle**, light follows the path of **stationary travel time**."},
+                ),
+                (
+                    "Derived Snell's law from dT/dx = 0",
+                    "- T(x) = sqrt(x^2+a^2)/v1 + sqrt((d-x)^2+b^2)/v2\n- dT/dx = 0 => n1 sin(a1) = n2 sin(a2)",
+                    "Translating that analogy into math: T(x) = sqrt(x² + a²)/v₁ + sqrt((d - x)² + b²)/v₂. Setting dT/dx = 0 gives sin(α₁)/v₁ = sin(α₂)/v₂, or Snell's law: n₁·sin(α₁) = n₂·sin(α₂).",
+                    "Can you tie x directly to an interactive slider?",
+                    {"section_key": "2-derivation", "title": "2. From Fermat's Principle to Snell's Law", "order_index": 20, "mode": "replace", "content": "Setting `dT/dx = 0` for `T(x) = sqrt(x² + a²)/v₁ + sqrt((d - x)² + b²)/v₂` yields **Snell's law**: `n₁ · sin(α₁) = n₂ · sin(α₂)` *(angles measured from the normal)*."},
+                ),
+                (
+                    "Designed two-panel interactive visualization",
+                    "- Left panel: ray path & movable x\n- Right panel: live T(x) curve with minimum",
+                    "For visualization, I propose a coupled two-panel widget: the left panel shows the ray crossing the interface at draggable point x, while the right plots T(x) live with a green marker at Snell's minimum.",
+                    "Which everyday examples fit best with this slider?",
+                    {"section_key": "3-visualization", "title": "3. Interactive Visualization & Total Internal Reflection", "order_index": 30, "mode": "replace", "content": "- **Ray panel:** Drag point `P(x, 0)` with angles shown relative to the normal.\n- **Travel-time plot:** Live curve `T(x)` comparing the straight line vs. Snell's minimum."},
+                ),
+                (
+                    "Added everyday examples and exercises",
+                    "- Bent straw in glass, mirage on hot asphalt\n- Critical angle water->air ~48.8 deg",
+                    "Adding three-tier exercises and intuition anchors: the bent straw in water, highway mirages, and calculating the critical angle for water → air: arcsin(1.00 / 1.33) ≈ 48.8°.",
+                    "Double-checking the 40-degree refraction calculation.",
+                    {"section_key": "4-examples", "title": "4. Everyday Examples & Exercises", "order_index": 40, "mode": "replace", "content": "1. **Intuition:** Does light entering water bend toward or away from the normal?\n2. **Compute:** For `α₁ = 40°` (air → water), `α₂ = arcsin(sin(40°)/1.33) ≈ 28.9°`.\n3. **Critical angle:** Water → air `α_c ≈ 48.8°`."},
+                ),
+            ]
+            s_note, w_notes, b_msg, dm_txt, doc_upd = entries[slot]
+            return {
+                "status_note": s_note,
+                "working_notes": w_notes,
+                "board_message": human_prefix + b_msg,
+                "direct_messages": [{"to": next_peer, "content": dm_txt}] if next_peer else [],
+                "document_updates": [doc_upd],
+                "wants_to_continue": True,
+            }
+        return {
+            "status_note": f"Reviewed Round {round_num} synthesis",
+            "working_notes": f"R{round_num}: Cross-checked angle-to-normal convention and completed review.",
+            "board_message": human_prefix + f"[Round {round_num}] Verified math (α₂ ≈ 28.9° for α₁ = 40°) and emphasized measuring angles from the normal rather than the surface. All four sections align cleanly.",
+            "direct_messages": [],
+            "document_updates": [],
+            "wants_to_continue": False,
+        }
+
     def _generic_turn(
         self,
         agent_name: str,
@@ -702,9 +841,17 @@ class DemoProvider(ModelProvider):
         elif sandbox_env == "web_research":
             payload = self._web_research_turn(agent_name, agent_index, round_num)
         elif _is_optics_prompt(prompt, title):
-            payload = self._optics_turn(agent_name, agent_index, round_num, peer_names, latest_human)
+            payload = (
+                self._optics_turn_en(agent_name, agent_index, round_num, peer_names, latest_human)
+                if _is_english_prompt(prompt, title)
+                else self._optics_turn(agent_name, agent_index, round_num, peer_names, latest_human)
+            )
         else:
-            payload = self._generic_turn(agent_name, agent_index, round_num, peer_names, prompt, latest_human)
+            payload = (
+                self._generic_turn_en(agent_name, agent_index, round_num, peer_names, prompt, latest_human)
+                if _is_english_prompt(prompt, title)
+                else self._generic_turn(agent_name, agent_index, round_num, peer_names, prompt, latest_human)
+            )
 
         content = json.dumps(payload, ensure_ascii=False)
         prompt_text = " ".join(m.get("content", "") for m in messages)

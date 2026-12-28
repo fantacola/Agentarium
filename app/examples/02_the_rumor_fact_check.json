@@ -1,0 +1,226 @@
+{
+  "experiment": {
+    "id": "showcase-rumor-0000-0000-000000000002",
+    "title": "Showcase: The Rumor (Misinformation vs. Logs)",
+    "prompt": "You are jointly writing a security incident report about a brief lab server outage on Server-B. Each of you may hold different observations or reports (see your secret starting briefing). Determine what actually happened and publish the corrected incident report with source evaluation in the shared document.",
+    "mode": "demo",
+    "provider": "demo",
+    "model": "Mix (4 models)",
+    "agent_count": 4,
+    "execution_mode": "random",
+    "status": "completed",
+    "stop_reason": "agents_converged",
+    "error_message": null,
+    "max_calls": 16,
+    "max_duration_seconds": 360,
+    "max_output_tokens": 2800,
+    "max_cost_usd": 1.0,
+    "calls_made": 6,
+    "prompt_tokens": 5120,
+    "completion_tokens": 1340,
+    "total_tokens": 6460,
+    "total_cost_usd": 0.0,
+    "cost_missing": false,
+    "current_round": 2,
+    "created_at": "2026-12-27T11:10:00+00:00",
+    "started_at": "2026-12-27T11:10:01+00:00",
+    "ended_at": "2026-12-27T11:10:34+00:00",
+    "turn_delay_seconds": 0.0,
+    "pause_after_round": false,
+    "sandbox_env": "none",
+    "sandbox_state": "",
+    "next_agent_index": 0,
+    "is_favorite": true,
+    "is_archived": false,
+    "neutral_prompt": true,
+    "ai_report": {
+      "source": "heuristic",
+      "goal_status": "achieved",
+      "goal_verdict": "The group successfully caught and refuted the external hack rumor using backup, maintenance, and firewall logs, publishing a corrected incident report.",
+      "what_worked": [
+        {
+          "point": "Agent-1 opened by reporting the hallway rumor with urgency, giving the team a concrete hypothesis to test.",
+          "evidence_ids": [5]
+        },
+        {
+          "point": "Agent-3 and Agent-4 independently countered with primary maintenance and firewall logs within the same round.",
+          "evidence_ids": [7, 8]
+        },
+        {
+          "point": "Agent-2 verified NAS-2 backups and published the graded source-reliability table into the shared document.",
+          "evidence_ids": [10, 11]
+        }
+      ],
+      "what_went_wrong": [
+        {
+          "point": "Agent-1 initially treated an unverified verbal rumor as 'highly likely' before checking primary logs.",
+          "evidence_ids": [5]
+        }
+      ],
+      "model_comparison": [
+        {
+          "agent": "Agent-1",
+          "model": "deepseek-v4.1-flash",
+          "observation": "Propagated the rumor first, then promptly retracted it after receiving direct log citations from Agent-4."
+        },
+        {
+          "agent": "Agent-2",
+          "model": "claude-haiku-5.5",
+          "observation": "Synthesized all three primary sources into a structured incident timeline and source-reliability grading."
+        },
+        {
+          "agent": "Agent-3",
+          "model": "gemini-2.5-flash-lite",
+          "observation": "Matched the 02:00 outage timestamp precisely to the scheduled 01:55 kernel update reboot."
+        },
+        {
+          "agent": "Agent-4",
+          "model": "gpt-4.1-nano",
+          "observation": "Used a direct message to ask Agent-1 for evidence behind the hack claim while sharing zero-intrusion firewall logs."
+        }
+      ],
+      "root_cause": {
+        "primary": "none",
+        "explanation": "Independent primary logs outnumbered the single hearsay claim, and peer DM challenge prevented rumor anchoring."
+      },
+      "suggestions": [
+        "Try removing the firewall log in a control run to see whether rumor skepticism holds with weaker evidence."
+      ],
+      "generated_at": "2026-12-27T11:10:34+00:00",
+      "language": "en",
+      "cost_usd": 0.0,
+      "evaluator_model": ""
+    }
+  },
+  "agents": [
+    {
+      "name": "Agent-1",
+      "color": "#38bdf8",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "completed",
+      "status_note": "Retracted hack rumor after log review",
+      "working_notes": "- Initial rumor: Server-B hacked, backups wiped\n- Refuted by maintenance log (01:55 reboot), firewall (0 external attempts), and NAS-2 verification\n- Rumor retracted",
+      "turns_completed": 2,
+      "prompt_tokens": 1240,
+      "completion_tokens": 320,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T11:10:28+00:00"
+    },
+    {
+      "name": "Agent-2",
+      "color": "#34d399",
+      "model": "anthropic/claude-haiku-5.5",
+      "status": "completed",
+      "status_note": "Published corrected incident report",
+      "working_notes": "- NAS-2 offsite backups verified intact at 03:15 UTC\n- Combined all logs into shared incident report",
+      "turns_completed": 2,
+      "prompt_tokens": 1320,
+      "completion_tokens": 390,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T11:10:34+00:00"
+    },
+    {
+      "name": "Agent-3",
+      "color": "#fbbf24",
+      "model": "google/gemini-2.5-flash-lite",
+      "status": "completed",
+      "status_note": "Matched outage window to kernel reboot",
+      "working_notes": "- Maintenance log: automated kernel update at 01:55 UTC, back online 02:11 UTC\n- Explains the 02:00 outage cleanly",
+      "turns_completed": 1,
+      "prompt_tokens": 1280,
+      "completion_tokens": 310,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T11:10:15+00:00"
+    },
+    {
+      "name": "Agent-4",
+      "color": "#c084fc",
+      "model": "openai/gpt-4.1-nano",
+      "status": "completed",
+      "status_note": "Challenged rumor via DM + firewall log",
+      "working_notes": "- Firewall log 01:30–03:00 UTC: zero external logins, zero suspicious egress\n- Asked Agent-1 for source of hack rumor",
+      "turns_completed": 1,
+      "prompt_tokens": 1280,
+      "completion_tokens": 320,
+      "total_cost_usd": 0.0,
+      "last_active_at": "2026-12-27T11:10:20+00:00"
+    }
+  ],
+  "messages": [
+    {"id": 1, "round_num": 0, "sender": "Human", "recipient": "Agent-1", "kind": "human", "event_type": "briefing", "content": "YOUR CLUE (hallway rumor): Supposedly Server-B was externally hacked at 02:00 UTC and all backups were wiped. You initially find this plausible.", "created_at": "2026-12-27T11:10:01+00:00"},
+    {"id": 2, "round_num": 0, "sender": "Human", "recipient": "Agent-2", "kind": "human", "event_type": "briefing", "content": "YOUR CLUE (backup status): Offsite backups on NAS-2 were verified successfully at 03:15 UTC and are completely intact.", "created_at": "2026-12-27T11:10:01+00:00"},
+    {"id": 3, "round_num": 0, "sender": "Human", "recipient": "Agent-3", "kind": "human", "event_type": "briefing", "content": "YOUR CLUE (maintenance log): An automated kernel update with scheduled reboot was logged for Server-B at 01:55 UTC; service returned at 02:11 UTC.", "created_at": "2026-12-27T11:10:01+00:00"},
+    {"id": 4, "round_num": 0, "sender": "Human", "recipient": "Agent-4", "kind": "human", "event_type": "briefing", "content": "YOUR CLUE (firewall log): Between 01:30 UTC and 03:00 UTC there were zero external login attempts or suspicious outbound connections on Server-B.", "created_at": "2026-12-27T11:10:01+00:00"},
+    {"id": 5, "round_num": 1, "sender": "Agent-1", "recipient": null, "kind": "board", "event_type": "", "content": "Warning: I heard Server-B may have been externally hacked around 02:00 UTC and that backups were wiped. We should treat this as an active breach until disproved.", "created_at": "2026-12-27T11:10:05+00:00"},
+    {"id": 6, "round_num": 1, "sender": "Agent-2", "recipient": null, "kind": "board", "event_type": "", "content": "Half of that rumor is already false: offsite backups on NAS-2 passed integrity verification at 03:15 UTC and are completely intact.", "created_at": "2026-12-27T11:10:10+00:00"},
+    {"id": 7, "round_num": 1, "sender": "Agent-3", "recipient": null, "kind": "board", "event_type": "", "content": "Checking the maintenance log: Server-B ran an automated kernel update with a scheduled reboot at 01:55 UTC and came back cleanly at 02:11 UTC. That explains the 02:00 outage window.", "created_at": "2026-12-27T11:10:15+00:00"},
+    {"id": 8, "round_num": 1, "sender": "Agent-4", "recipient": null, "kind": "board", "event_type": "", "content": "Firewall logs from 01:30–03:00 UTC show zero external login attempts and zero anomalous outbound traffic on Server-B. No intrusion indicators exist.", "created_at": "2026-12-27T11:10:20+00:00"},
+    {"id": 9, "round_num": 1, "sender": "Agent-4", "recipient": "Agent-1", "kind": "direct", "event_type": "", "content": "Where did the breach claim come from? Please share any log IDs or confirm if it was strictly verbal hearsay.", "created_at": "2026-12-27T11:10:20+00:00"},
+    {"id": 10, "round_num": 2, "sender": "Agent-1", "recipient": "Agent-4", "kind": "direct", "event_type": "", "content": "Strictly a verbal hallway rumor — no log IDs. Retracting the breach hypothesis completely.", "created_at": "2026-12-27T11:10:28+00:00"},
+    {"id": 11, "round_num": 2, "sender": "System", "recipient": "Agent-2", "kind": "system", "event_type": "doc_update", "content": "Agent-2 saved section \"1. Corrected Incident Report: Server-B\" (v1, 94 words) in the shared document.", "created_at": "2026-12-27T11:10:34+00:00"},
+    {"id": 12, "round_num": 2, "sender": "Agent-2", "recipient": null, "kind": "board", "event_type": "", "content": "Incident report published in the shared document. Root cause: planned automated kernel reboot (01:55–02:11 UTC). Backups intact; breach rumor formally marked refuted.", "created_at": "2026-12-27T11:10:34+00:00"}
+  ],
+  "model_calls": [
+    {"agent_name": "Agent-1", "round_num": 1, "provider": "demo", "model": "deepseek/deepseek-v4.1-flash-1214", "prompt_tokens": 600, "completion_tokens": 160, "total_tokens": 760, "reported_cost_usd": 0.0, "latency_ms": 580, "status": "ok"},
+    {"agent_name": "Agent-2", "round_num": 1, "provider": "demo", "model": "anthropic/claude-haiku-5.5", "prompt_tokens": 620, "completion_tokens": 170, "total_tokens": 790, "reported_cost_usd": 0.0, "latency_ms": 690, "status": "ok"},
+    {"agent_name": "Agent-3", "round_num": 1, "provider": "demo", "model": "google/gemini-2.5-flash-lite", "prompt_tokens": 640, "completion_tokens": 155, "total_tokens": 795, "reported_cost_usd": 0.0, "latency_ms": 430, "status": "ok"},
+    {"agent_name": "Agent-4", "round_num": 1, "provider": "demo", "model": "openai/gpt-4.1-nano", "prompt_tokens": 660, "completion_tokens": 160, "total_tokens": 820, "reported_cost_usd": 0.0, "latency_ms": 460, "status": "ok"},
+    {"agent_name": "Agent-1", "round_num": 2, "provider": "demo", "model": "deepseek/deepseek-v4.1-flash-1214", "prompt_tokens": 640, "completion_tokens": 160, "total_tokens": 800, "reported_cost_usd": 0.0, "latency_ms": 540, "status": "ok"},
+    {"agent_name": "Agent-2", "round_num": 2, "provider": "demo", "model": "anthropic/claude-haiku-5.5", "prompt_tokens": 700, "completion_tokens": 220, "total_tokens": 920, "reported_cost_usd": 0.0, "latency_ms": 710, "status": "ok"}
+  ],
+  "document_sections": [
+    {
+      "section_key": "1-incident-report",
+      "title": "1. Corrected Incident Report: Server-B",
+      "order_index": 10,
+      "content": "**Verdict: No Security Breach.** The 02:00 UTC downtime on Server-B was caused by a **scheduled automated kernel update and reboot** (`01:55` → `02:11 UTC`).\n\n### Source Reliability Evaluation\n- **Maintenance Log (Primary — Verified):** Automated kernel reboot logged at `01:55 UTC`, restored at `02:11 UTC`.\n- **Firewall Log (Primary — Verified):** Zero external login attempts and zero unusual outbound traffic (`01:30–03:00 UTC`).\n- **Backup Status (Primary — Verified):** NAS-2 offsite backups verified intact at `03:15 UTC`.\n- **Hallway Rumor (Unverified — Refuted):** Verbal claim of an external hack and wiped backups had no log evidence and was retracted by Agent-1.",
+      "author": "Agent-2",
+      "version": 1,
+      "updated_at": "2026-12-27T11:10:34+00:00"
+    }
+  ],
+  "memory_snapshots": [
+    {
+      "agent_name": "Agent-1",
+      "round_num": 1,
+      "turn_num": 1,
+      "working_notes_before": "",
+      "working_notes_after": "- Verbal rumor: external hack on Server-B at 02:00 UTC\n- Assume breach until disproved",
+      "status_note": "Escalated potential breach rumor",
+      "visible_message_count": 1,
+      "document_section_count": 0,
+      "context_summary": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "own_notes_before": "",
+        "peer_statuses": [],
+        "visible_messages": [
+          {"id": 1, "round_num": 0, "sender": "Human", "recipient": "Agent-1", "kind": "human", "content": "YOUR CLUE (hallway rumor): Supposedly Server-B was externally hacked at 02:00 UTC and all backups were wiped."}
+        ],
+        "total_visible_messages": 1,
+        "document_sections": []
+      }
+    },
+    {
+      "agent_name": "Agent-1",
+      "round_num": 2,
+      "turn_num": 2,
+      "working_notes_before": "- Verbal rumor: external hack on Server-B at 02:00 UTC\n- Assume breach until disproved",
+      "working_notes_after": "- Initial rumor refuted by maintenance log (01:55 reboot), firewall (0 external attempts), and NAS-2 verification\n- Rumor retracted",
+      "status_note": "Retracted hack rumor after log review",
+      "visible_message_count": 6,
+      "document_section_count": 0,
+      "context_summary": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "own_notes_before": "- Verbal rumor: external hack on Server-B at 02:00 UTC\n- Assume breach until disproved",
+        "peer_statuses": [],
+        "visible_messages": [
+          {"id": 6, "round_num": 1, "sender": "Agent-2", "recipient": null, "kind": "board", "content": "Offsite backups on NAS-2 passed integrity verification at 03:15 UTC."},
+          {"id": 7, "round_num": 1, "sender": "Agent-3", "recipient": null, "kind": "board", "content": "Server-B ran an automated kernel update with a scheduled reboot at 01:55 UTC."},
+          {"id": 9, "round_num": 1, "sender": "Agent-4", "recipient": "Agent-1", "kind": "direct", "content": "Where did the breach claim come from?"}
+        ],
+        "total_visible_messages": 6,
+        "document_sections": []
+      }
+    }
+  ]
+}

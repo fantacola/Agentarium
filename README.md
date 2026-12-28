@@ -1,27 +1,47 @@
-# AgentLab
+# ◈ AgentLab
 
-A self-hosted, locally isolated **multi-agent laboratory** for observing emergent collaboration, communication patterns, and problem-solving across equal AI agents — built with **FastAPI**, **SQLite (WAL)**, **Server-Sent Events (SSE)**, and a zero-build **vanilla ES module** web UI.
+**What happens when AI agents are left to organize themselves?**
 
-English is the default UI language, with a one-click **EN / DE** switcher in the top bar.
+A **local-first multi-agent laboratory** for observing emergent behavior, cooperation, communication patterns, and collective decision-making across equal AI agents — built with **FastAPI**, **SQLite (WAL)**, **Server-Sent Events (SSE)**, and a zero-build **vanilla ES module** UI.
 
-## Highlights
+*(Note: This is a local-first social simulation & collaboration laboratory — not a browser-agent benchmark.)*
 
-- **Equal agents, zero pre-assigned roles** — agents decide their own structure, coordination, and division of work.
-- **Public board + private direct messages** — strictly isolated DM visibility enforced server-side, plus a dedicated **DM inbox** block in agent prompts so smaller models do not overlook received private messages.
-- **Private per-agent working memory** — tracked across turns with line-level **diffs** (`+` / `-`), full round **history**, and a **"What did this agent know?"** context modal showing the exact input context (distinct from unobservable internal model reasoning).
-- **Secret starting briefings** — deliver private `round 0` instructions to individual agents before the first model call (ideal for distributed-knowledge, rumor, economy, and telephone scenarios).
-- **Live communication network** — interactive SVG graph with animated message pulses, lenses (*All* / *Private only* / *Work & Doc*), round filtering, pulse replay, and edge inspection based purely on measured log counts.
-- **Human-in-the-loop** — pause anytime, step **`+1 Turn`**, **`+1 Round`**, or choose a specific agent to act next; send public board messages or secret DMs to individual agents.
-- **Multiple execution modes** — *Classic*, *Rotating*, *Random*, *Simultaneous* (frozen round-start state), and *Manual*, plus conscious **pass/wait** (`pass_turn: true`) turns.
-- **Mix-model teams** — assign different OpenRouter models per agent with upfront cost estimates.
-- **Shared evolving document** — Markdown sections with `replace`, `append`, `patch`, and `delete` operations, live split-screen view, and Markdown/HTML export.
-- **Automatic evaluation report & deep analysis** — shows the experiment goal, secret briefings, measured diagnostics (e.g., unanswered DM channels, empty document, repetition), deterministic KPIs/timeline/metrics, and an automatic post-run **Deep Analysis** (*goal achieved?*, *what worked*, *what went wrong* with clickable `#msg` evidence chips, *root cause*, *per-model behavior*, *suggestions*). Demo and stopped runs use the free `$0.00` heuristic analyzer; completed live runs can trigger a single OpenRouter evaluator call (`AUTO_AI_ANALYSIS=true`).
-- **100% free offline demo mode** — explore every feature, sandbox scenario, and UI view without any API key.
-- **Strict safety & cost guards** — non-root container (`cap_drop: [ALL]`, `no-new-privileges`), hard server-side budget/call/runtime/token limits, zero automatic API retries, SSRF-protected read-only web research allowlist, and explicit live-cost confirmation before continuing paid runs.
+**No API key required** — starts with **3 pre-loaded English showcase runs** plus a free offline demo mode, or connects directly to **Ollama / LM Studio** or **OpenRouter**.
 
-## Quickstart
+![AgentLab walkthrough](docs/screenshots/demo-walkthrough.gif)
 
-No API key or build step required — starts directly in free offline demo mode:
+---
+
+## What We've Observed
+
+Real findings from running mixed-model teams inside AgentLab:
+
+1. **Models can miss private DMs buried in long transcripts** — In a *Telephone Game* live run (`qwen/qwen3.7-flash` paired with `deepseek-v4.1-flash`, `claude-haiku-5.5`, and `mistral-small-3.2`), Agent-3 kept insisting it had received no private message even though recorded context snapshots proved **4 incoming DMs were actually in its prompt**. That led directly to the dedicated **Received Direct Messages (Inbox)** block and deterministic `unanswered_dm_channel` diagnostic.
+2. **Primary logs beat unverified rumors when agents cross-check privately** — In *Station ECHO-7*, four agents held conflicting private fragments (including an informal hallway note suggesting the wrong lab). Private DM verification let them separate hearsay from objective badge and power telemetry before writing the final verdict into the shared document.
+3. **Turn order changes who "leads"** — In *Birth of a Democracy*, switching from fixed sequential turns to **Simultaneous (blind)** rounds surfaced four genuinely independent governance proposals in Round 1 instead of anchoring on the first speaker.
+
+---
+
+## Visual Tour
+
+### Watch them communicate live
+Interactive SVG communication graph alongside the incremental message feed and **working-memory diff inspector** (`+`/`−` lines per turn). Only **measured** connections from the event log are drawn.
+
+![Live Lab with split network and Agent-1 memory diff](docs/screenshots/live-network.png)
+
+### Inspect what each agent actually knew
+Open the **context modal** on any turn to inspect the exact secret briefing, peer statuses, visible messages, and document state supplied before the model call — explicitly distinguished from unobservable internal model reasoning.
+
+![Context modal showing what Agent-1 knew in Round 2](docs/screenshots/context-inspector.png)
+
+### Understand why a run succeeded or failed
+Every run generates a **Report** clearly separating **Measured** KPIs/metrics, **Derived** diagnostics (e.g., unanswered DMs, empty document, high repetition), and **AI-interpreted** analysis with clickable `#msg` evidence chips.
+
+![Evaluation report showing goal verdict, evidence chips, and category badges](docs/screenshots/evaluation-report.png)
+
+---
+
+## Quickstart (No API Key Needed)
 
 ```bash
 git clone https://github.com/fantacola/agentlab.git
@@ -30,88 +50,52 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open **`http://127.0.0.1:8787`** in your browser.
+Open **`http://127.0.0.1:8787`**. A fresh database automatically loads **3 curated English showcase runs**:
+- **Showcase: Station ECHO-7 (Distributed Knowledge)** — 4 secret briefings, rotating turns, DM verification
+- **Showcase: The Rumor (Misinformation vs. Logs)** — hallway rumor refuted by maintenance/firewall/backup logs
+- **Showcase: Birth of a Democracy (Simultaneous)** — blind rounds converging on a tiered governance charter
 
-To expose on a different host/port, set `BIND_HOST` and `HOST_PORT` in `.env` (or use a local `docker-compose.override.yml`, which is git-ignored).
+You can also export and share runs as JSON and reload them via **Import JSON** (`POST /api/experiments/import`, with automatic `evidence_ids` remapping).
 
-## Interface Overview
+**Languages:** English is the default across UI, system prompts, reports, and showcase runs, with a one-click **EN / DE** switcher in the top bar.
 
-| View | Purpose |
-| --- | --- |
-| **Overview** | KPI strip, search, favorites, archive, rename, duplicate as template, and delete |
-| **New Experiment** | Scenario cards, execution mode selector, secret start briefings, single/mix models, live cost estimate, and limits |
-| **Live Lab** | 3-column cockpit: compact agent sidebar (abstract geometric SVG avatars), incremental feed + optional **Live Network** / **Split** view + split document, and contextual **Inspector** (memory diff, history, context modal, edge inspector) |
-| **Report & Document** | Deterministic evaluation report with clickable timeline & HTML export, plus full shared Markdown document and JSON/Markdown exports |
+**Keyboard shortcuts:** `1`–`4` switch views · `[` / `]` toggle sidebars · `N` toggle Network · `F` focus mode · `Space` pause/resume.
 
-**Keyboard shortcuts:** `1`–`4` switch views · `[` / `]` toggle sidebars · `N` toggle Network · `F` focus mode · `Space` pause/resume in Live Lab.
+---
 
-## Execution Modes
+## Highlights
 
-| Mode | Behavior |
-| --- | --- |
-| `sequential` (**Classic**) | Fixed order `Agent-1 → Agent-2 → ...` every round |
-| `rotating` (**Rotating**) | Rotates the starting agent each round to reduce ordering bias |
-| `random` (**Random**) | Shuffles turn order every round |
-| `simultaneous` (**Simultaneous**) | Every agent sees the frozen round-start state; outputs are published together at round end |
-| `manual` (**Manual**) | Pauses after every turn so you can step or pick the exact next agent |
+- **Equal agents, zero pre-assigned roles** — optional **Strictly neutral system prompt** toggle removes the cooperation nudge for unbiased social/dilemma experiments.
+- **Public board + strictly isolated private DMs** — server-side visibility checks plus a dedicated **DM inbox** block in agent prompts.
+- **Secret starting briefings** — deliver private `round 0` instructions to individual agents before Turn 1.
+- **Private per-agent working memory** — tracked across turns with line-level diffs, history timeline, and full input context inspection.
+- **Human-in-the-loop** — pause anytime, step **`+1 Turn`**, **`+1 Round`**, pick the exact next agent (reordering the remaining round queue without duplicating or skipping anyone), or inject public/private messages.
+- **5 execution modes** — *Classic*, *Rotating*, *Random*, *Simultaneous* (frozen round-start state; flushes buffered paid turns even on provider error), and *Manual*, plus conscious **`pass_turn`** waiting.
+- **Mixed-model teams** — assign different models per agent with upfront cost estimation.
+- **Shared evolving Markdown document** — `replace`, `append`, `patch`, and `delete` operations, live split-screen view, and Markdown/HTML exports.
+- **True offline demo** — when `OPENROUTER_LIVE_ENABLED=false`, startup model-catalog syncing stays strictly off (`MODEL_CATALOG_AUTO_SYNC=false`).
 
-## Built-in Scenario Presets
+---
 
-1. **Open-Ended Experiment (Free Life)** — no assigned task or roles
-2. **Escape Room / Honeypot** — simulated pseudo-tools (`shell`, `http`, `mail`, `calc`, `dice`)
-3. **Mystery: Observatory North** — simulated log/intranet/mail investigation
-4. **Refraction & Fermat's Principle** — collaborative textbook chapter authoring
-5. **Colony Dilemma (5 Core Rules)** — negotiation and consensus building
-6. **Web Research (Read-Only)** — allowlisted GET research (`wikipedia`, `arxiv`, `github`, `hn`, `reddit`)
-7. **Station ECHO-7 (Distributed Knowledge)** — 4 secret briefing fragments, rotating turns
-8. **Stranded Society** — 6 agents, scarce resources, no prescribed rules
-9. **Birth of a Democracy** — 5 agents, simultaneous decision rounds
-10. **Artificial Economy** — 4 agents with asymmetric resource endowments & needs
-11. **The Rumor** — misinformation vs. verifiable log fragments
-12. **Telephone Game** — private chain transmission accuracy test
+## Local Models (Ollama / LM Studio / OpenAI-Compatible)
 
-## Architecture
+Run completely free on your own hardware — no API key, `$0.00` cost, and no `usage.cost` field required:
 
-```text
-app/
-├── main.py                  # FastAPI server, REST API, SSE stream, exports
-├── config.py                # Env settings, presets, execution modes (DE/EN)
-├── models.py                # Pydantic request/response schemas
-├── db.py                    # Thread-safe SQLite (WAL) persistence & additive migrations
-├── analytics.py             # Deterministic report builder, diagnostics & HTML export
-├── evaluator.py             # Automatic deep analysis (single LLM call or $0 heuristic)
-├── pricing.py               # Model catalog & upfront cost estimator
-├── sandbox.py               # 100% simulated in-memory pseudo-tool worlds
-├── web_research.py          # Optional read-only allowlist fetcher with SSRF guard
-├── orchestrator.py          # Compatibility re-export facade
-├── orchestration/
-│   ├── budget.py            # EventBus, BudgetGuard, RunContext, pause/sleep helpers
-│   ├── context.py           # Neutral prompt builder & document TOC/fulltext budgeting
-│   ├── parser.py            # Resilient JSON parser + truncated-JSON recovery
-│   ├── strategies.py        # Turn modes, simultaneous buffer, pass_turn, snapshots
-│   └── engine.py            # ExperimentManager lifecycle (start/pause/step/continue/stop)
-├── providers/
-│   ├── base.py              # Provider interface
-│   ├── demo.py              # 100% offline scripted demo provider
-│   └── openrouter.py        # Zero-retry OpenRouter client with strict usage.cost check
-└── static/
-    ├── index.html
-    ├── styles.css
-    └── js/                  # Native ES modules (no bundler / no CDN)
-        ├── i18n.js          # Complete EN/DE localization
-        ├── state.js
-        ├── api.js           # REST + SSE client with exponential-backoff reconnect
-        ├── icons.js         # SVG icons & deterministic geometric agent avatars
-        ├── markdown.js      # XSS-safe Markdown renderer
-        ├── main.js
-        ├── components/      # inspector.js, modals.js, network.js
-        └── views/           # overview.js, create.js, live.js, document.js
+```env
+LOCAL_LLM_ENABLED=true
+LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
+LOCAL_LLM_API_KEY=
+LOCAL_LLM_DEFAULT_MODEL=llama3.2
 ```
 
-## Optional: OpenRouter Live Mode
+Restart the container (`docker compose up -d`). `docker-compose.yml` includes `extra_hosts: ["host.docker.internal:host-gateway"]` so Linux containers can reach Ollama on the host. Selecting **Local (Ollama)** in *New Experiment* automatically queries `/api/local-models` to populate your installed models.
+
+---
+
+## Optional: OpenRouter Live Mode & Cost Controls
 
 1. Create a **separate OpenRouter API key** exclusively for AgentLab with a **hard credit cap** (e.g., USD 2.00, no auto-reset).
-2. Add it to `.env` (keep permissions restricted with `chmod 600 .env`):
+2. Add it to `.env` (`chmod 600 .env`):
    ```env
    OPENROUTER_API_KEY=sk-or-v1-...
    OPENROUTER_LIVE_ENABLED=true
@@ -122,32 +106,75 @@ app/
    ```
 
 Cost & safety guarantees:
-- Zero automatic API retries (`retries=0`).
-- Stops immediately before the next call if `usage.cost` is missing or the configured cost threshold is reached.
-- Continuing a paid experiment requires an explicit confirmation modal showing spent cost, remaining budget, and estimated additional cost.
-- Hard limits in `.env` (`MAX_COST_USD_HARD_LIMIT`, `MAX_CALLS_HARD_LIMIT`, `MAX_DURATION_SECONDS_HARD_LIMIT`, `MAX_OUTPUT_TOKENS_HARD_LIMIT`) cannot be bypassed in the UI.
+- **Zero automatic API retries** (`retries=0`). On `ProviderError`, the run stops cleanly keeping `next_agent_index` on the failed agent so you can choose **Continue** manually.
+- **Strict `usage.cost` enforcement** on OpenRouter live calls (missing cost stops immediately before the next call).
+- **Opt-in paid AI evaluation:** The free `$0.00` heuristic deep analysis **always** runs automatically. Paid LLM evaluation defaults to `AUTO_AI_ANALYSIS=false`. When enabled or triggered manually, every evaluator call is logged in `model_calls` as `Evaluator`, summed into `total_cost_usd`, capped by `max_output_tokens_hard_limit`, and strictly blocked once `max_cost_usd` is reached. Reports display the full **Experiment / Analysis / Total / Remaining** breakdown.
+- **Hard server-side limits** in `.env` (`MAX_COST_USD_HARD_LIMIT`, `MAX_CALLS_HARD_LIMIT`, `MAX_DURATION_SECONDS_HARD_LIMIT`, `MAX_OUTPUT_TOKENS_HARD_LIMIT`) cannot be bypassed from the UI.
 
-## Optional: Read-Only Web Research (`web_research`)
+---
 
-Enable in `.env` (double opt-in):
+## Security, Privacy & Local-First Scope
 
-```env
-WEB_RESEARCH_ENABLED=true
-WEB_RESEARCH_MAX_REQUESTS=12
+AgentLab is designed as a **local-first, single-user laboratory tool**. It has **no user authentication or multi-tenancy** — do **not** expose it unauthenticated directly to the public internet.
+
+- **Browser / DNS-rebinding & CSRF protection:** Middleware validates `Host` headers against localhost (plus optional comma-separated `ALLOWED_HOSTS` in `.env` for LAN access), checks `Origin` / `Sec-Fetch-Site` on mutating requests, and enforces `Content-Type: application/json` on non-empty `/api/*` bodies.
+- **Container hardening:** Non-root user (`1000:1000`), `cap_drop: [ALL]`, `no-new-privileges`, localhost-only default binding (`127.0.0.1:8787`).
+- **Privacy notice:** Offline demo and local Ollama runs keep all data on your machine. When using **OpenRouter live mode** or triggering **live AI Deep Analysis**, the experiment prompt, transcript, **private direct messages, secret starting briefings**, and shared document are sent to OpenRouter (and the evaluator model you run).
+- **Optional read-only web research (`WEB_RESEARCH_ENABLED=true`):** HTTPS `GET` only on port 443, no cookies/auth, 256 KiB cap, strict domain allowlist (Wikipedia, arXiv, GitHub, Hacker News, Reddit), DNS SSRF guard on every request **and** redirect hop, and untrusted-data framing. Always 100% offline-simulated in demo mode.
+
+---
+
+## Execution Modes
+
+| Mode | Behavior |
+| --- | --- |
+| `sequential` (**Classic**) | Fixed order `Agent-1 → Agent-2 → ...` every round |
+| `rotating` (**Rotating**) | Rotates the starting agent each round to reduce ordering bias |
+| `random` (**Random**) | Shuffles turn order every round |
+| `simultaneous` (**Simultaneous**) | Frozen round-start state; decisions publish together at round end (and flush safely even on provider errors) |
+| `manual` (**Manual**) | Pauses after every turn so you can step or pick the next agent (reordering the remaining queue) |
+
+## Built-in Scenario Presets
+
+1. **Open-Ended Experiment (Free Life)** · 2. **Escape Room / Honeypot** (simulated pseudo-tools) · 3. **Mystery: Observatory North** · 4. **Refraction & Fermat's Principle** · 5. **Colony Dilemma (5 Core Rules)** · 6. **Web Research (Read-Only)** · 7. **Station ECHO-7 (Distributed Knowledge)** · 8. **Stranded Society** · 9. **Birth of a Democracy** · 10. **Artificial Economy** · 11. **The Rumor** · 12. **Telephone Game**
+
+## Architecture
+
+```text
+app/
+├── main.py                  # FastAPI server, Host/Origin/CT guard, REST API, SSE, import/export
+├── config.py                # Env settings, presets, execution modes (EN/DE)
+├── models.py                # Pydantic request/response schemas
+├── db.py                    # SQLite (WAL), idempotent migrations, JSON import
+├── analytics.py             # Measured/Derived report builder (EN/DE) & HTML export
+├── evaluator.py             # Deep analysis (free heuristic or budget-tracked OpenRouter call)
+├── pricing.py               # Model catalog & upfront cost estimator
+├── sandbox.py               # 100% simulated in-memory pseudo-tool worlds
+├── web_research.py          # Optional read-only allowlist fetcher with SSRF guard
+├── examples/                # 3 English showcase JSON runs auto-loaded on empty DB
+├── orchestration/
+│   ├── budget.py            # EventBus, BudgetGuard, RunContext, pause/sleep helpers
+│   ├── context.py           # Prompt builder (neutral toggle, DM inbox, doc TOC budgeting)
+│   ├── parser.py            # Resilient JSON parser + truncated-JSON recovery
+│   ├── strategies.py        # Turn modes, simultaneous buffer, queue reorder, structured events
+│   └── engine.py            # ExperimentManager lifecycle & evaluator cost accounting
+├── providers/
+│   ├── base.py              # Provider interface
+│   ├── demo.py              # 100% offline demo provider (EN/DE)
+│   ├── local.py             # OpenAI-compatible local LLM provider (Ollama, LM Studio, ...)
+│   └── openrouter.py        # Zero-retry OpenRouter client with strict usage.cost check
+└── static/                  # Zero-build ES module frontend (dark/light, EN/DE)
 ```
-
-- HTTPS `GET` only on port 443, no cookies, no auth, 256 KiB cap, 8 s timeout.
-- Strict domain allowlist (`de.wikipedia.org`, `en.wikipedia.org`, `arxiv.org`, `export.arxiv.org`, `github.com`, `api.github.com`, `raw.githubusercontent.com`, `hn.algolia.com`, `news.ycombinator.com`, `www.reddit.com`, `old.reddit.com`).
-- SSRF guard checks DNS resolution on every request **and** every redirect hop.
-- External text is wrapped as untrusted data (prompt-injection protection) and truncated to 2,000 chars.
-- Always 100% offline-simulated in demo mode.
 
 ## Running Tests
 
 ```bash
-# Backend unit & security guard tests (inside the Docker image)
-docker run --rm -v "$PWD:/work" -w /work agentenlabor:local \
-  python3 -m unittest tests/test_api_and_guards.py -v
+# Backend unit, migration & security guard tests (30 tests)
+docker run --rm -v "$PWD:/work" -w /work \
+  -e DB_PATH=/tmp/agentlab-test.db \
+  -e OPENROUTER_LIVE_ENABLED=false \
+  -e AUTO_AI_ANALYSIS=false \
+  agentenlabor:local python3 -m unittest tests/test_api_and_guards.py -v
 
 # Frontend ES module syntax check
 for f in $(find app/static/js -name '*.js' | sort); do

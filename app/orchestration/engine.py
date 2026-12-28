@@ -9,11 +9,13 @@ from app.analytics import build_experiment_report
 from app.config import Settings
 from app.db import Database, utc_now_iso
 from app.evaluator import generate_experiment_analysis
+from app.providers.base import ProviderError
 from app.orchestration.budget import BudgetGuard, EventBus, RunContext
 from app.orchestration.strategies import ExecutionStrategy, SequentialStrategy
 from app.pricing import ModelCatalog
-from app.providers.base import ModelProvider
+from app.providers.base import ModelProvider, ProviderError
 from app.providers.demo import DemoProvider
+from app.providers.local import LocalOpenAIProvider
 from app.providers.openrouter import OpenRouterProvider
 from app.sandbox import (
     SANDBOX_SCENARIO_MAP,
@@ -23,15 +25,22 @@ from app.sandbox import (
 )
 
 STOP_REASON_MESSAGES: dict[str, str] = {
-    "user_stopped": "Experiment wurde manuell gestoppt.",
-    "max_calls_reached": "Maximale Anzahl an Modellaufrufen erreicht.",
-    "duration_limit_reached": "Maximale Laufzeit erreicht.",
-    "cost_limit_reached": "Lokale Kostenschwelle erreicht — weitere Modellaufrufe wurden verhindert.",
-    "missing_cost_report": "Kostenrückmeldung (usage.cost) fehlte — aus Sicherheitsgründen vor dem nächsten Aufruf gestoppt.",
-    "provider_error": "Modellaufruf fehlgeschlagen (keine automatischen Retries).",
-    "agents_converged": "Alle Agenten haben signalisiert, dass der aktuelle Zyklus abgeschlossen ist.",
-    "stalled_no_progress": "2 aufeinanderfolgende Runden ohne neue Dokument-Änderungen oder Mensch-Impulse — Schleife automatisch beendet.",
+    "user_stopped": "Experiment stopped manually.",
+    "max_calls_reached": "Maximum number of model calls reached.",
+    "duration_limit_reached": "Maximum runtime reached.",
+    "cost_limit_reached": "Local cost limit reached — further model calls were prevented.",
+    "missing_cost_report": "Missing cost report (usage.cost) — stopped before next call for safety.",
+    "provider_error": "Model call failed (zero automatic retries).",
+    "agents_converged": "All agents signaled the current cycle is complete.",
+    "stalled_no_progress": "2 consecutive rounds without new document changes or human input — loop stopped automatically.",
 }
+
+
+def _detect_prompt_language(title: str, prompt: str) -> str:
+    txt = f" {title} {prompt} ".lower()
+    de_hits = sum(1 for tok in (" und ", " der ", " die ", " das ", " ihr ", " euch ", " nicht ", " mit ", " für ", " über ", " auf ", " ein ", " eine ", " gemeinsame", " ä ", " ö ", " ü ", "ß") if tok in txt)
+    en_hits = sum(1 for tok in (" the ", " and ", " you ", " your ", " with ", " for ", " not ", " are ", " that ", " this ", " shared ", " agents ", " please ") if tok in txt)
+    return "de" if (de_hits > en_hits and de_hits >= 2) else "en"
 
 
 class ExperimentManager:
@@ -94,6 +103,11 @@ class ExperimentManager:
             return self._provider_override
         if mode == "demo":
             return DemoProvider(turn_delay_seconds=self.settings.demo_turn_delay_seconds)
+        if mode == "local":
+            return LocalOpenAIProvider(
+                base_url=self.settings.local_llm_base_url,
+                api_key=self.settings.local_llm_api_key,
+            )
         return OpenRouterProvider(
             api_key=self.settings.openrouter_api_key,
             base_url=self.settings.openrouter_base_url,
@@ -124,6 +138,7 @@ class ExperimentManager:
         agent_models: Optional[list[str]] = None,
         sandbox_env: str = "none",
         execution_mode: str = "sequential",
+        neutral_prompt: bool = False,
     ) -> dict[str, Any]:
         async with self._lock:
             if self.get_active_experiment_id() is not None:
@@ -149,9 +164,9 @@ class ExperimentManager:
                 resolved_models = [model.strip()] * agent_count
 
             unique_models = list(dict.fromkeys(resolved_models))
-            display_model = unique_models[0] if len(unique_models) == 1 else f"Mix ({len(unique_models)} Modelle)"
+            display_model = unique_models[0] if len(unique_models) == 1 else f"Mix ({len(unique_models)} models)"
 
-            provider_name = "demo" if mode == "demo" else "openrouter"
+            provider_name = "demo" if mode == "demo" else ("local" if mode == "local" else "openrouter")
             valid_modes = {"sequential", "rotating", "random", "simultaneous", "manual"}
             resolved_exec_mode = execution_mode if execution_mode in valid_modes else "sequential"
             created = self.db.create_experiment(
@@ -171,6 +186,7 @@ class ExperimentManager:
                 agent_models=resolved_models,
                 sandbox_env=resolved_sandbox_env,
                 sandbox_state=initial_sandbox_state,
+                neutral_prompt=bool(neutral_prompt),
             )
             exp_id = created["experiment"]["id"]
             now = utc_now_iso()
@@ -192,6 +208,11 @@ class ExperimentManager:
             else:
                 sandbox_suffix = ""
             model_desc = display_model if len(unique_models) == 1 else ", ".join(f"A{i+1}:{m}" for i, m in enumerate(resolved_models))
+            mode_label = (
+                "OFFLINE DEMO — free"
+                if mode == "demo"
+                else ("LOCAL LLM — $0.00" if mode == "local" else "LIVE — OpenRouter")
+            )
             sys_msg = self.db.add_message(
                 experiment_id=exp_id,
                 round_num=0,
@@ -199,8 +220,8 @@ class ExperimentManager:
                 recipient=None,
                 kind="system",
                 content=(
-                    f"Experiment gestartet ({'OFFLINE-DEMOMODUS — kostenlos' if mode == 'demo' else 'LIVE-MODUS — OpenRouter'}). "
-                    f"Agenten: {agent_count}, Modell(e): {model_desc}, Limits: {max_calls} Aufrufe / {max_duration_seconds}s / ${max_cost_usd:.2f}.{tempo_suffix}{sandbox_suffix}"
+                    f"Experiment started ({mode_label}). "
+                    f"Agents: {agent_count}, Model(s): {model_desc}, Limits: {max_calls} calls / {max_duration_seconds}s / ${max_cost_usd:.2f}.{tempo_suffix}{sandbox_suffix}"
                 ),
             )
 
@@ -217,6 +238,7 @@ class ExperimentManager:
                         recipient=f"Agent-{idx + 1}",
                         kind="human",
                         content=clean_brief,
+                        event_type="briefing",
                     )
                     briefing_msgs.append(b_msg)
 
@@ -460,14 +482,22 @@ class ExperimentManager:
                         snap_for_eval["experiment"]["stop_reason"] = stop_reason
                         snap_for_eval["experiment"]["error_message"] = error_message
                         snap_for_eval["experiment"]["ended_at"] = now
-                        eval_report = build_experiment_report(snap_for_eval)
+                        eval_lang = _detect_prompt_language(
+                            str(snap_for_eval["experiment"].get("title") or ""),
+                            str(snap_for_eval["experiment"].get("prompt") or ""),
+                        )
+                        eval_report = build_experiment_report(snap_for_eval, lang=eval_lang)
+                        eval_calls: list[dict[str, Any]] = []
                         auto_analysis = await generate_experiment_analysis(
                             full=snap_for_eval,
                             report=eval_report,
                             settings=self.settings,
-                            language="en",
+                            language=eval_lang,
                             allow_live_llm=allow_live,
+                            call_sink=eval_calls,
                         )
+                        if eval_calls:
+                            self._record_evaluator_calls(exp_id, eval_calls)
                         self.db.update_experiment(
                             exp_id,
                             ai_report_json=json.dumps(auto_analysis, ensure_ascii=False),
@@ -513,6 +543,56 @@ class ExperimentManager:
                 )
             self.event_bus.publish(exp_id, "done", {"status": final_status, "stop_reason": stop_reason})
 
+    def _record_evaluator_calls(self, exp_id: str, call_records: list[dict[str, Any]]) -> None:
+        """Persist evaluator model calls into model_calls and roll tokens/cost into experiment totals."""
+        exp_state = self.db.get_experiment(exp_id)
+        if not exp_state or not call_records:
+            return
+        cur_round = int(exp_state.get("current_round") or 0)
+        add_prompt = 0
+        add_completion = 0
+        add_total = 0
+        add_cost = 0.0
+        saw_missing_cost = False
+        for rec in call_records:
+            pt = int(rec.get("prompt_tokens") or 0)
+            ct = int(rec.get("completion_tokens") or 0)
+            tt = int(rec.get("total_tokens") or (pt + ct))
+            rc = rec.get("reported_cost_usd")
+            st = str(rec.get("status") or "ok")
+            if st == "missing_cost":
+                saw_missing_cost = True
+            call_row = self.db.log_model_call(
+                experiment_id=exp_id,
+                agent_name="Evaluator",
+                round_num=cur_round,
+                provider=str(rec.get("provider") or "openrouter"),
+                model=str(rec.get("model") or ""),
+                prompt_tokens=pt,
+                completion_tokens=ct,
+                total_tokens=tt,
+                reported_cost_usd=rc,
+                latency_ms=int(rec.get("latency_ms") or 0),
+                status=st,
+                error_message=rec.get("error_message"),
+            )
+            self.event_bus.publish(exp_id, "call", call_row)
+            add_prompt += pt
+            add_completion += ct
+            add_total += tt
+            if rc is not None:
+                add_cost += float(rc)
+        updated = self.db.update_experiment(
+            exp_id,
+            prompt_tokens=int(exp_state.get("prompt_tokens") or 0) + add_prompt,
+            completion_tokens=int(exp_state.get("completion_tokens") or 0) + add_completion,
+            total_tokens=int(exp_state.get("total_tokens") or 0) + add_total,
+            total_cost_usd=round(float(exp_state.get("total_cost_usd") or 0.0) + add_cost, 8),
+            cost_missing=bool(exp_state.get("cost_missing")) or saw_missing_cost,
+        )
+        if updated:
+            self.event_bus.publish(exp_id, "experiment", self.enrich_experiment(updated))
+
     async def run_experiment_analysis(
         self,
         exp_id: str,
@@ -524,15 +604,27 @@ class ExperimentManager:
         full = self.enrich_full(self.db.get_experiment_full(exp_id))
         if not full:
             raise KeyError("Experiment nicht gefunden.")
+        exp = full["experiment"]
+        effective_allow_live = bool(
+            allow_live_llm
+            and exp.get("mode") == "live"
+            and bool(self.settings.live_mode_allowed)
+            and not bool(exp.get("cost_missing"))
+            and float(exp.get("total_cost_usd") or 0.0) < float(exp.get("max_cost_usd") or 0.0)
+        )
         report = build_experiment_report(full)
+        eval_calls: list[dict[str, Any]] = []
         analysis = await generate_experiment_analysis(
             full=full,
             report=report,
             settings=self.settings,
             language=language,
             model_override=model_override,
-            allow_live_llm=allow_live_llm,
+            allow_live_llm=effective_allow_live,
+            call_sink=eval_calls,
         )
+        if eval_calls:
+            self._record_evaluator_calls(exp_id, eval_calls)
         self.db.update_experiment(
             exp_id,
             ai_report_json=json.dumps(analysis, ensure_ascii=False),

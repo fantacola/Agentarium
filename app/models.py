@@ -10,7 +10,7 @@ ExecutionMode = Literal["sequential", "rotating", "random", "simultaneous", "man
 class CreateExperimentRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     prompt: str = Field(..., min_length=5, max_length=6000)
-    mode: Literal["demo", "live"] = "demo"
+    mode: Literal["demo", "live", "local"] = "demo"
     model: str = Field(default="deepseek/deepseek-v4.1-flash-1214", min_length=1, max_length=150)
     agent_count: int = Field(default=4, ge=2, le=8)
     agent_models: Optional[list[str]] = None
@@ -25,6 +25,7 @@ class CreateExperimentRequest(BaseModel):
     start_paused: bool = False
     initial_agent_briefings: Optional[list[str]] = None
     sandbox_env: Literal["none", "escape_room", "krimi", "spiel_mathe", "web_research"] = "none"
+    neutral_prompt: bool = False
 
 
 class EstimateCostRequest(BaseModel):

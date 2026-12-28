@@ -20,10 +20,10 @@ export function showFormError(msg) {
 function formatModelPriceShort(modelId) {
   const info = state.modelsCatalog.get(String(modelId || "").trim());
   if (!info || info.prompt_per_million == null || info.completion_per_million == null) {
-    return { text: "Preis unbekannt", unknown: true };
+    return { text: t("cr.priceUnknownShort"), unknown: true };
   }
   return {
-    text: `$${Number(info.prompt_per_million).toFixed(3)} / $${Number(info.completion_per_million).toFixed(3)} je 1M`,
+    text: `$${Number(info.prompt_per_million).toFixed(3)} / $${Number(info.completion_per_million).toFixed(3)} / 1M`,
     unknown: false,
   };
 }
@@ -127,6 +127,13 @@ export function scheduleCostEstimate() {
 export async function updateCostEstimate() {
   const box = $("cost-estimate-box");
   if (!box) return;
+  const localRadio = $("mode-local");
+  if (localRadio && localRadio.checked) {
+    const url = (state.config && state.config.local_llm_base_url) || "http://host.docker.internal:11434/v1";
+    box.className = "cost-estimate est-ok";
+    box.innerHTML = t("cr.localEstimate", { url: escapeHtml(url) });
+    return;
+  }
   if (!$("mode-live").checked) {
     box.className = "cost-estimate est-ok";
     box.innerHTML = t("cr.demoEstimate");
@@ -207,18 +214,59 @@ export function updateSandboxHint() {
   hintEl.textContent = desc || t("cr.sandboxDefaultHint");
 }
 
+async function refreshLocalModelsHint() {
+  const hint = $("live-status-hint");
+  const dl = $("local-models-list");
+  const cfg = state.config;
+  if (!cfg || !hint) return;
+  if (!cfg.local_llm_enabled) {
+    hint.textContent = t("cr.localDisabledHint");
+    return;
+  }
+  hint.textContent = t("cr.localAllowedHint", { url: cfg.local_llm_base_url || "" });
+  try {
+    const data = await apiFetch("/api/local-models");
+    if (dl && Array.isArray(data.models) && data.models.length) {
+      dl.innerHTML = data.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+      hint.textContent = t("cr.localModelsFound", { n: data.models.length, url: data.base_url });
+      if ($("exp-model") && !$("exp-model").dataset.userEdited) {
+        $("exp-model").value = data.models[0];
+      }
+    } else if (!data.available) {
+      hint.textContent = t("cr.localModelsOffline", { url: data.base_url });
+    }
+  } catch {
+    hint.textContent = t("cr.localModelsOffline", { url: cfg.local_llm_base_url || "" });
+  }
+}
+
 export function updateModeIndicator() {
   const isLive = $("mode-live").checked;
+  const isLocal = Boolean($("mode-local") && $("mode-local").checked);
   const badge = $("mode-indicator");
   const ackBox = $("live-ack-box");
+  const modelInp = $("exp-model");
   if (isLive) {
     badge.textContent = t("nav.modeLive");
     badge.className = "mode-badge mode-live";
     ackBox.classList.remove("hidden");
+    if (modelInp) modelInp.setAttribute("list", "preset-models");
+  } else if (isLocal) {
+    badge.textContent = t("nav.modeLocal");
+    badge.className = "mode-badge mode-demo";
+    ackBox.classList.add("hidden");
+    if (modelInp) {
+      modelInp.setAttribute("list", "local-models-list");
+      if (state.config && state.config.local_llm_default_model && !modelInp.dataset.userEdited) {
+        modelInp.value = state.config.local_llm_default_model;
+      }
+    }
+    refreshLocalModelsHint();
   } else {
     badge.textContent = t("nav.modeDemo");
     badge.className = "mode-badge mode-demo";
     ackBox.classList.add("hidden");
+    if (modelInp) modelInp.setAttribute("list", "preset-models");
   }
   updateSandboxHint();
   scheduleCostEstimate();
@@ -302,6 +350,7 @@ export function fillDefaultExperiment() {
   $("exp-turn-delay").value = d.turn_delay_seconds ?? 0;
   $("exp-pause-round").checked = Boolean(d.pause_after_round);
   if ($("exp-start-paused")) $("exp-start-paused").checked = false;
+  if ($("exp-neutral-prompt")) $("exp-neutral-prompt").checked = false;
   if ($("exp-execution-mode")) {
     $("exp-execution-mode").value = d.execution_mode || "sequential";
     updateExecutionModeHint();
@@ -337,6 +386,7 @@ export function loadExperimentIntoForm(exp) {
   $("exp-turn-delay").value = exp.turn_delay_seconds ?? 0;
   $("exp-pause-round").checked = Boolean(exp.pause_after_round);
   if ($("exp-start-paused")) $("exp-start-paused").checked = false;
+  if ($("exp-neutral-prompt")) $("exp-neutral-prompt").checked = Boolean(exp.neutral_prompt);
   if ($("exp-execution-mode")) {
     $("exp-execution-mode").value = exp.execution_mode || "sequential";
     updateExecutionModeHint();
@@ -437,6 +487,12 @@ export function populateConfigUI(cfg) {
     liveInput.disabled = true;
     livePill.classList.add("disabled");
   }
+  const localInput = $("mode-local");
+  const localPill = $("local-pill");
+  if (localInput && localPill) {
+    localInput.disabled = !cfg.local_llm_enabled;
+    localPill.classList.toggle("disabled", !cfg.local_llm_enabled);
+  }
 
   refreshLocalizedCreateControls();
   fillDefaultExperiment();
@@ -444,6 +500,7 @@ export function populateConfigUI(cfg) {
 
 export function bindCreateEvents({ onExperimentStarted }) {
   $("mode-demo").addEventListener("change", updateModeIndicator);
+  if ($("mode-local")) $("mode-local").addEventListener("change", updateModeIndicator);
   $("mode-live").addEventListener("change", updateModeIndicator);
 
   $("exp-preset").addEventListener("change", (ev) => {
@@ -522,7 +579,11 @@ export function bindCreateEvents({ onExperimentStarted }) {
     ev.preventDefault();
     showFormError("");
 
-    const mode = $("mode-live").checked ? "live" : "demo";
+    const mode = $("mode-live").checked
+      ? "live"
+      : $("mode-local") && $("mode-local").checked
+      ? "local"
+      : "demo";
     const perAgentEnabled = $("exp-per-agent-toggle").checked;
     const agentModels = perAgentEnabled ? getSelectedAgentModels() : null;
     const payload = {
@@ -541,6 +602,7 @@ export function bindCreateEvents({ onExperimentStarted }) {
       turn_delay_seconds: Number($("exp-turn-delay").value || 0),
       pause_after_round: $("exp-pause-round").checked,
       start_paused: Boolean($("exp-start-paused") && $("exp-start-paused").checked),
+      neutral_prompt: Boolean($("exp-neutral-prompt") && $("exp-neutral-prompt").checked),
       initial_agent_briefings: (state.agentBriefings || []).some((b) => String(b || "").trim())
         ? (state.agentBriefings || []).slice(0, Number($("exp-agents").value)).map((b) => String(b || "").trim())
         : null,
@@ -548,7 +610,7 @@ export function bindCreateEvents({ onExperimentStarted }) {
     };
 
     if (!payload.title || !payload.prompt || !payload.model) {
-      showFormError("Bitte Titel, Experimentauftrag und Modell-ID ausfüllen.");
+      showFormError(t("cr.missingFields"));
       return;
     }
 
@@ -560,7 +622,7 @@ export function bindCreateEvents({ onExperimentStarted }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      showToast("Experiment gestartet.", "success");
+      showToast(t("cr.startedToast"), "success");
       await onExperimentStarted(full);
     } catch (err) {
       showFormError(err.message);

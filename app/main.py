@@ -8,6 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -255,6 +256,7 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
         sender = str(m.get("sender") or "")
         recipient = m.get("recipient")
         kind = str(m.get("kind") or "")
+        event_type = str(m.get("event_type") or "")
         content = str(m.get("content") or "")
 
         if kind == "board" and sender in agent_names:
@@ -267,19 +269,19 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
             stats[sender]["dm_sent"] += 1
             stats[recipient]["dm_received"] += 1
             add_edge(sender, recipient, "direct", mid, rnum)
-        elif kind == "human":
+        elif event_type == "briefing" or kind == "human":
             human_count += 1
             if recipient and recipient in agent_names:
                 add_edge("human", recipient, "human", mid, rnum)
             else:
                 add_edge("human", "board", "human", mid, rnum)
-        elif kind == "system" and sender == "Tool":
+        elif event_type == "tool_call" or (kind == "system" and sender == "Tool"):
             tool_count += 1
             if recipient and recipient in agent_names:
                 stats[recipient]["tool_calls"] += 1
                 add_edge(recipient, "tools", "tool", mid, rnum)
-        elif kind == "system" and sender == "System" and " hat Abschnitt " in content:
-            author = content.split(" hat Abschnitt ", 1)[0].strip()
+        elif event_type in {"doc_update", "doc_delete"} or (kind == "system" and sender == "System" and " hat Abschnitt " in content):
+            author = str(recipient) if (event_type in {"doc_update", "doc_delete"} and recipient in agent_names) else content.split(" hat Abschnitt ", 1)[0].strip()
             if author in agent_names:
                 doc_count += 1
                 stats[author]["doc_updates"] += 1
@@ -300,9 +302,9 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
                 **st,
             }
         )
-    nodes.append({"id": "board", "label": "Brett", "type": "board", "count": board_count + human_count})
-    nodes.append({"id": "document", "label": "Dokument", "type": "document", "count": len(doc_sections), "updates": doc_count})
-    nodes.append({"id": "human", "label": "Mensch", "type": "human", "count": human_count})
+    nodes.append({"id": "board", "label": "Board", "type": "board", "count": board_count + human_count})
+    nodes.append({"id": "document", "label": "Document", "type": "document", "count": len(doc_sections), "updates": doc_count})
+    nodes.append({"id": "human", "label": "Human", "type": "human", "count": human_count})
     if str(exp.get("sandbox_env") or "none") != "none" or tool_count > 0:
         nodes.append({"id": "tools", "label": "Tools", "type": "tools", "count": tool_count})
 
@@ -423,8 +425,17 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         db.reconcile_interrupted_experiments()
+        if settings.seed_examples_on_empty_db and db.count_experiments() == 0:
+            examples_dir = Path(__file__).resolve().parent / "examples"
+            if examples_dir.is_dir():
+                for ex_file in sorted(examples_dir.glob("*.json")):
+                    try:
+                        data = json.loads(ex_file.read_text(encoding="utf-8"))
+                        db.import_experiment_full(data, preserve_id=True)
+                    except Exception:
+                        pass
         sync_task: Optional[asyncio.Task[bool]] = None
-        if "openrouter.ai" in settings.openrouter_base_url:
+        if settings.model_catalog_auto_sync and "openrouter.ai" in settings.openrouter_base_url:
             sync_task = asyncio.create_task(catalog.refresh_from_openrouter())
         yield
         if sync_task and not sync_task.done():
@@ -439,12 +450,65 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     app.state.catalog = catalog
     app.state.manager = manager
     key_balance_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+    allowed_host_set = {"localhost", "127.0.0.1", "::1", "test", "testserver"} | {
+        h.strip().lower() for h in settings.allowed_hosts if h.strip()
+    }
+
+    def _extract_hostname(raw_host: str) -> str:
+        val = (raw_host or "").strip().lower()
+        if not val:
+            return ""
+        if val.startswith("["):
+            end = val.find("]")
+            return val[1:end] if end != -1 else val
+        if ":" in val:
+            return val.split(":", 1)[0]
+        return val
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.middleware("http")
-    async def no_cache_static_middleware(request: Request, call_next):
+    async def security_and_cache_middleware(request: Request, call_next):
+        req_host = _extract_hostname(request.headers.get("host", ""))
+        if req_host and req_host not in allowed_host_set:
+            return JSONResponse(status_code=403, content={"detail": "Forbidden Host header."})
+
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if sec_fetch and sec_fetch not in {"same-origin", "same-site", "none"}:
+                return JSONResponse(status_code=403, content={"detail": "Cross-site request blocked."})
+
+            origin = (request.headers.get("origin") or "").strip()
+            if origin:
+                origin_host = (urlparse(origin).hostname or "").strip().lower()
+                if not origin_host or origin_host not in allowed_host_set or (req_host and origin_host != req_host):
+                    return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked."})
+            else:
+                referer = (request.headers.get("referer") or "").strip()
+                if referer:
+                    ref_host = (urlparse(referer).hostname or "").strip().lower()
+                    if ref_host and ref_host not in allowed_host_set:
+                        return JSONResponse(status_code=403, content={"detail": "Cross-origin referer blocked."})
+
+            if request.url.path.startswith("/api/"):
+                raw_cl = (request.headers.get("content-length") or "").strip()
+                has_body = False
+                if raw_cl:
+                    try:
+                        has_body = int(raw_cl) > 0
+                    except ValueError:
+                        has_body = True
+                if (request.headers.get("transfer-encoding") or "").strip():
+                    has_body = True
+                if has_body:
+                    ctype = (request.headers.get("content-type") or "").strip().lower()
+                    if not ctype.startswith("application/json"):
+                        return JSONResponse(
+                            status_code=415,
+                            content={"detail": "Content-Type must be application/json."},
+                        )
+
         response = await call_next(request)
         if request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
@@ -578,6 +642,58 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             max_cost_usd=payload.max_cost_usd,
         )
 
+    @app.get("/api/local-models")
+    async def list_local_models() -> dict[str, Any]:
+        if not settings.local_llm_enabled:
+            return {
+                "enabled": False,
+                "available": False,
+                "base_url": settings.local_llm_base_url,
+                "default_model": settings.local_llm_default_model,
+                "models": [],
+                "error": None,
+            }
+        headers: dict[str, str] = {}
+        if settings.local_llm_api_key:
+            headers["Authorization"] = f"Bearer {settings.local_llm_api_key}"
+        try:
+            transport = httpx.AsyncHTTPTransport(retries=0)
+            async with httpx.AsyncClient(timeout=3.0, transport=transport) as client:
+                resp = await client.get(f"{settings.local_llm_base_url}/models", headers=headers)
+            if resp.status_code != 200:
+                return {
+                    "enabled": True,
+                    "available": False,
+                    "base_url": settings.local_llm_base_url,
+                    "default_model": settings.local_llm_default_model,
+                    "models": [],
+                    "error": f"HTTP {resp.status_code}",
+                }
+            payload = resp.json()
+            models: list[str] = []
+            if isinstance(payload, dict):
+                if isinstance(payload.get("data"), list):
+                    models = [str(m.get("id")) for m in payload["data"] if isinstance(m, dict) and m.get("id")]
+                elif isinstance(payload.get("models"), list):
+                    models = [str(m.get("name")) for m in payload["models"] if isinstance(m, dict) and m.get("name")]
+            return {
+                "enabled": True,
+                "available": True,
+                "base_url": settings.local_llm_base_url,
+                "default_model": settings.local_llm_default_model,
+                "models": sorted(dict.fromkeys(models)),
+                "error": None,
+            }
+        except Exception as exc:
+            return {
+                "enabled": True,
+                "available": False,
+                "base_url": settings.local_llm_base_url,
+                "default_model": settings.local_llm_default_model,
+                "models": [],
+                "error": exc.__class__.__name__,
+            }
+
     @app.get("/api/experiments")
     async def list_experiments() -> dict[str, Any]:
         return {
@@ -627,7 +743,13 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             if payload.sandbox_env == "web_research" and not settings.web_research_enabled:
                 raise HTTPException(
                     status_code=400,
-                    detail="Web-Recherche im Live-Modus ist serverseitig deaktiviert (WEB_RESEARCH_ENABLED=false).",
+                    detail="Web research in live mode is disabled on the server (WEB_RESEARCH_ENABLED=false).",
+                )
+        elif payload.mode == "local":
+            if not settings.local_llm_enabled:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Local LLM mode is disabled on the server (LOCAL_LLM_ENABLED=false).",
                 )
 
         if payload.agent_models is not None:
@@ -667,11 +789,28 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
                 agent_models=payload.agent_models,
                 sandbox_env=payload.sandbox_env,
                 execution_mode=payload.execution_mode,
+                neutral_prompt=payload.neutral_prompt,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return full
+
+    @app.post("/api/experiments/import", status_code=201)
+    async def import_experiment(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON file.") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Import JSON must be an object.")
+        try:
+            imported = db.import_experiment_full(payload, preserve_id=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        full = manager.enrich_full(imported)
+        assert full is not None
         return full
 
     @app.get("/api/experiments/{exp_id}")
@@ -719,23 +858,25 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def get_experiment_report(
         exp_id: str,
         fmt: str = Query(default="json", alias="format"),
+        lang: str = Query(default="en"),
     ):
         full = manager.enrich_full(db.get_experiment_full(exp_id))
         if not full:
-            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
-        report = build_experiment_report(full)
+            raise HTTPException(status_code=404, detail="Experiment not found.")
+        resolved_lang = "de" if lang.lower() == "de" else "en"
+        report = build_experiment_report(full, lang=resolved_lang)
         norm_fmt = fmt.lower()
         if norm_fmt == "html":
             short_id = exp_id[:8]
-            html_doc = render_experiment_report_html(full, report, _safe_markdown_to_html)
+            html_doc = render_experiment_report_html(full, report, _safe_markdown_to_html, lang=resolved_lang)
             return PlainTextResponse(
                 content=html_doc,
                 media_type="text/html; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="bericht-{short_id}.html"'},
+                headers={"Content-Disposition": f'attachment; filename="report-{short_id}.html"'},
             )
         if norm_fmt == "json":
             return JSONResponse(content=report)
-        raise HTTPException(status_code=400, detail="Format muss 'json' oder 'html' sein.")
+        raise HTTPException(status_code=400, detail="Format must be 'json' or 'html'.")
 
     @app.post("/api/experiments/{exp_id}/report/ai-analysis")
     async def generate_experiment_ai_analysis(
@@ -830,7 +971,13 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             if exp.get("sandbox_env") == "web_research" and not settings.web_research_enabled:
                 raise HTTPException(
                     status_code=400,
-                    detail="Web-Recherche im Live-Modus ist serverseitig deaktiviert (WEB_RESEARCH_ENABLED=false).",
+                    detail="Web research in live mode is disabled on the server (WEB_RESEARCH_ENABLED=false).",
+                )
+        elif exp["mode"] == "local":
+            if not settings.local_llm_enabled:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Local LLM mode is disabled on the server (LOCAL_LLM_ENABLED=false).",
                 )
         try:
             full = await manager.continue_experiment(

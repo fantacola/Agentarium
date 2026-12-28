@@ -5,6 +5,7 @@ from typing import Any, Optional
 from app.config import Settings
 from app.db import utc_now_iso
 from app.orchestration.parser import _extract_json_dict
+from app.providers.base import ProviderError
 from app.providers.openrouter import OpenRouterProvider
 
 VALID_GOAL_STATUS = {"achieved", "partial", "not_achieved", "open_ended"}
@@ -112,7 +113,8 @@ def _build_heuristic_analysis(
     doc_msg_ids = [
         int(m["id"])
         for m in messages
-        if m.get("kind") == "system" and m.get("sender") == "System" and " hat Abschnitt " in str(m.get("content") or "")
+        if str(m.get("event_type") or "") in {"doc_update", "doc_delete"}
+        or (m.get("kind") == "system" and m.get("sender") == "System" and " hat Abschnitt " in str(m.get("content") or ""))
     ]
     dm_msg_ids = [int(m["id"]) for m in messages if m.get("kind") == "direct"]
     board_msg_ids = [int(m["id"]) for m in messages if m.get("kind") == "board"]
@@ -568,6 +570,7 @@ async def generate_experiment_analysis(
     language: str = "en",
     model_override: Optional[str] = None,
     allow_live_llm: bool = True,
+    call_sink: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Generate a deep evaluation analysis (single OpenRouter call when live & allowed, else heuristic)."""
     lang = "de" if language == "de" else "en"
@@ -578,11 +581,13 @@ async def generate_experiment_analysis(
         and exp.get("mode") == "live"
         and bool(settings.live_mode_allowed)
         and not bool(exp.get("cost_missing"))
+        and float(exp.get("total_cost_usd") or 0.0) < float(exp.get("max_cost_usd") or 0.0)
     )
     if not can_use_llm:
         return _build_heuristic_analysis(full, report, language=lang)
 
     eval_model = (model_override or "").strip() or settings.openrouter_default_model
+    eval_max_tokens = min(1800, int(settings.max_output_tokens_hard_limit))
     provider = OpenRouterProvider(
         api_key=settings.openrouter_api_key,
         base_url=settings.openrouter_base_url,
@@ -595,10 +600,32 @@ async def generate_experiment_analysis(
         result = await provider.generate(
             messages=prompt_messages,
             model=eval_model,
-            max_output_tokens=1800,
+            max_output_tokens=eval_max_tokens,
             timeout_seconds=45.0,
             context={"reasoning_mandatory": False},
         )
+        cost_missing = result.reported_cost_usd is None
+        if call_sink is not None:
+            call_sink.append(
+                {
+                    "provider": result.provider_name,
+                    "model": result.model,
+                    "prompt_tokens": result.prompt_tokens,
+                    "completion_tokens": result.completion_tokens,
+                    "total_tokens": result.total_tokens,
+                    "reported_cost_usd": result.reported_cost_usd,
+                    "latency_ms": result.latency_ms,
+                    "status": "missing_cost" if cost_missing else "ok",
+                    "error_message": "Provider hat kein usage.cost gemeldet." if cost_missing else None,
+                }
+            )
+        if cost_missing:
+            return _build_heuristic_analysis(
+                full,
+                report,
+                language=lang,
+                fallback_reason="Evaluator response omitted usage.cost.",
+            )
         parsed = _extract_json_dict(result.content)
         if not isinstance(parsed, dict):
             return _build_heuristic_analysis(
@@ -661,6 +688,27 @@ async def generate_experiment_analysis(
             "cost_usd": round(float(result.reported_cost_usd or 0.0), 6),
             "evaluator_model": result.model,
         }
+    except ProviderError as exc:
+        if call_sink is not None:
+            call_sink.append(
+                {
+                    "provider": "openrouter",
+                    "model": eval_model,
+                    "prompt_tokens": int(getattr(exc, "prompt_tokens", 0) or 0),
+                    "completion_tokens": int(getattr(exc, "completion_tokens", 0) or 0),
+                    "total_tokens": int(getattr(exc, "total_tokens", 0) or 0),
+                    "reported_cost_usd": getattr(exc, "reported_cost_usd", None),
+                    "latency_ms": int(getattr(exc, "latency_ms", 0) or 0),
+                    "status": "error",
+                    "error_message": str(exc),
+                }
+            )
+        return _build_heuristic_analysis(
+            full,
+            report,
+            language=lang,
+            fallback_reason=f"{exc.__class__.__name__}: {exc}",
+        )
     except Exception as exc:
         return _build_heuristic_analysis(
             full,

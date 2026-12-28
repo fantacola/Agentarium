@@ -17,6 +17,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run unit and security guard tests
+        env:
+          DB_PATH: ${{ runner.temp }}/agentlab-test.db
+          OPENROUTER_LIVE_ENABLED: "false"
+          AUTO_AI_ANALYSIS: "false"
         run: python -m unittest tests/test_api_and_guards.py -v
 
   frontend-syntax:

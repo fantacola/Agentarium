@@ -51,10 +51,17 @@
             <h1 class="page-title" data-i18n="ov.title">Experiments</h1>
             <p class="page-sub" data-i18n="ov.sub">Manage saved runs, favorites, and archive.</p>
           </div>
-          <button id="btn-overview-new" class="btn btn-primary" type="button">
-            <span data-icon="plus" data-icon-size="15"></span>
-            <span data-i18n="ov.newBtn">New Experiment</span>
-          </button>
+          <div class="page-head-actions">
+            <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
+            <button id="btn-overview-import" class="btn btn-secondary" type="button">
+              <span data-icon="download" data-icon-size="15"></span>
+              <span data-i18n="ov.importBtn">Import JSON</span>
+            </button>
+            <button id="btn-overview-new" class="btn btn-primary" type="button">
+              <span data-icon="plus" data-icon-size="15"></span>
+              <span data-i18n="ov.newBtn">New Experiment</span>
+            </button>
+          </div>
         </div>
 
         <div id="overview-kpis" class="kpi-grid"></div>
@@ -113,6 +120,10 @@
                 </select>
                 <p id="sandbox-env-hint" class="field-hint"></p>
               </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="exp-neutral-prompt" />
+                <span data-i18n="cr.neutralPrompt">Strictly neutral system prompt (disable cooperation bias)</span>
+              </label>
               <details id="briefings-details" class="briefings-details">
                 <summary class="briefings-summary">
                   <span data-i18n="cr.briefingsSummary">Secret start briefings per agent (optional)</span>
@@ -136,12 +147,17 @@
                   <input type="radio" name="mode" id="mode-demo" value="demo" checked />
                   <span data-i18n="cr.modeDemoLabel">Offline Demo (free)</span>
                 </label>
+                <label class="radio-pill" id="local-pill">
+                  <input type="radio" name="mode" id="mode-local" value="local" />
+                  <span data-i18n="cr.modeLocalLabel">Local (Ollama)</span>
+                </label>
                 <label class="radio-pill" id="live-pill">
                   <input type="radio" name="mode" id="mode-live" value="live" />
                   <span data-i18n="cr.modeLiveLabel">Live (OpenRouter)</span>
                 </label>
               </div>
               <p id="live-status-hint" class="field-hint"></p>
+              <datalist id="local-models-list"></datalist>
 
               <div id="live-ack-box" class="alert alert-warning hidden">
                 <label class="checkbox-row">

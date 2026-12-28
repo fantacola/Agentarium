@@ -241,8 +241,8 @@ export function renderTelemetry() {
   }
 
   const modePill = $("active-mode-pill");
-  modePill.textContent = exp.mode === "demo" ? "DEMO" : "LIVE";
-  modePill.className = `tag ${exp.mode === "demo" ? "tag-demo" : "tag-live"}`;
+  modePill.textContent = exp.mode === "demo" ? "DEMO" : exp.mode === "local" ? "LOCAL" : "LIVE";
+  modePill.className = `tag ${exp.mode === "demo" ? "tag-demo" : exp.mode === "local" ? "tag-subtle" : "tag-live"}`;
   modePill.classList.remove("hidden");
 
   const execPill = $("active-exec-pill");
@@ -303,7 +303,7 @@ export function renderTelemetry() {
   const hardCalls = (state.config && state.config.hard_limits && state.config.hard_limits.max_calls) || 40;
   const canContinue =
     !isRunning &&
-    (exp.status === "completed" || exp.status === "stopped") &&
+    (exp.status === "completed" || exp.status === "stopped" || (exp.status === "error" && exp.stop_reason === "provider_error")) &&
     !exp.cost_missing &&
     Number(exp.calls_made) < hardCalls &&
     (exp.mode === "demo" || Number(exp.total_cost_usd) < Number(exp.max_cost_usd));

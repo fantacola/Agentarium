@@ -104,8 +104,15 @@ function computeLocalNetworkData() {
         counts.get(rec).tool += 1;
         addEdge(rec, "tools", "tool", m.id, r);
       }
-    } else if (k === "system" && s === "System" && content.includes(" hat Abschnitt ")) {
-      const author = content.split(" hat Abschnitt ", 1)[0].trim();
+    } else if (
+      m.event_type === "doc_update" ||
+      m.event_type === "doc_delete" ||
+      (k === "system" && s === "System" && content.includes(" hat Abschnitt "))
+    ) {
+      const author =
+        (m.event_type === "doc_update" || m.event_type === "doc_delete") && rec && agentSet.has(rec)
+          ? rec
+          : content.split(" hat Abschnitt ", 1)[0].trim();
       if (agentSet.has(author)) {
         docCount += 1;
         counts.get(author).doc += 1;
@@ -360,7 +367,7 @@ export function renderNetwork() {
           <g class="net-node net-node-hub" data-node-id="board" transform="translate(${n.x}, ${n.y})">
             <polygon points="0,-28 28,0 0,28 -28,0" fill="var(--surface-elevated)" stroke="var(--accent)" stroke-width="1.8"/>
             <text y="1" text-anchor="middle" dominant-baseline="central" class="net-hub-count">${n.count}</text>
-            <text y="44" text-anchor="middle" class="net-label-muted">Brett</text>
+            <text y="44" text-anchor="middle" class="net-label-muted">${escapeHtml(t("net.boardNode"))}</text>
           </g>
         `;
       }

@@ -17,12 +17,32 @@ STOP_REASON_LABELS: dict[str, str] = {
     "server_restarted": "Durch Server-Neustart unterbrochen",
 }
 
+STOP_REASON_LABELS_EN: dict[str, str] = {
+    "user_stopped": "Stopped manually",
+    "max_calls_reached": "Call limit reached",
+    "duration_limit_reached": "Runtime limit reached",
+    "cost_limit_reached": "Cost limit reached",
+    "missing_cost_report": "Missing cost report",
+    "provider_error": "Provider error (no retry)",
+    "agents_converged": "All agents converged (cycle completed)",
+    "stalled_no_progress": "No new document progress",
+    "server_restarted": "Interrupted by server restart",
+}
+
 EXECUTION_MODE_LABELS: dict[str, str] = {
     "sequential": "Klassisch",
     "rotating": "Rotierend",
     "random": "Zufällig",
     "simultaneous": "Simultan",
     "manual": "Manuell",
+}
+
+EXECUTION_MODE_LABELS_EN: dict[str, str] = {
+    "sequential": "Classic",
+    "rotating": "Rotating",
+    "random": "Random",
+    "simultaneous": "Simultaneous",
+    "manual": "Manual",
 }
 
 
@@ -50,8 +70,9 @@ def _duration_seconds(exp: dict[str, Any]) -> int:
         return 0
 
 
-def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
+def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str, Any]:
     """Build a 100% deterministic, measured evaluation report from experiment logs."""
+    is_de = str(lang or "en").lower() == "de"
     exp = full["experiment"]
     agents = full.get("agents") or []
     messages = full.get("messages") or []
@@ -65,6 +86,15 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
     )
     duration_s = _duration_seconds(exp)
     total_cost = float(exp.get("total_cost_usd") or 0.0)
+    experiment_cost = round(
+        sum(float(c.get("reported_cost_usd") or 0.0) for c in calls if str(c.get("agent_name") or "") != "Evaluator"),
+        6,
+    )
+    analysis_cost = round(
+        sum(float(c.get("reported_cost_usd") or 0.0) for c in calls if str(c.get("agent_name") or "") == "Evaluator"),
+        6,
+    )
+    remaining_budget = round(max(0.0, float(exp.get("max_cost_usd") or 0.0) - total_cost), 6)
     cost_per_round = round(total_cost / rounds, 6) if rounds > 0 else 0.0
 
     # Per-agent accumulators
@@ -144,6 +174,7 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
 
     for m in messages:
         kind = str(m.get("kind") or "")
+        event_type = str(m.get("event_type") or "")
         sender = str(m.get("sender") or "")
         recipient = m.get("recipient")
         content = str(m.get("content") or "")
@@ -169,13 +200,13 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                 get_round_bucket(rnum)["direct"] += 1
             if first_dm_msg is None:
                 first_dm_msg = m
-        elif kind == "human":
+        elif event_type == "briefing" or kind == "human":
             human_count += 1
-            if rnum == 0 and recipient:
+            if event_type == "briefing" or (rnum == 0 and recipient):
                 briefing_count += 1
                 briefings.append(
                     {
-                        "agent": str(recipient),
+                        "agent": str(recipient or ""),
                         "content": content,
                         "message_id": m.get("id"),
                     }
@@ -184,7 +215,7 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                     first_briefing_msg = m
             else:
                 human_interventions.append(m)
-        elif kind == "system" and sender == "Tool":
+        elif event_type == "tool_call" or (kind == "system" and sender == "Tool"):
             tool_call_count += 1
             if recipient in agent_names:
                 per_agent[recipient]["tool_calls"] += 1
@@ -192,22 +223,21 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                 get_round_bucket(rnum)["tools"] += 1
             if first_tool_msg is None:
                 first_tool_msg = m
-        elif kind == "system" and sender == "System":
-            if " hat Abschnitt " in content:
-                doc_update_count += 1
-                author = content.split(" hat Abschnitt ", 1)[0].strip()
-                if author in agent_names:
-                    per_agent[author]["doc_updates"] += 1
-                if rnum > 0:
-                    get_round_bucket(rnum)["doc_updates"] += 1
-                if first_doc_msg is None:
-                    first_doc_msg = m
-                last_doc_msg = m
-            elif "wartet in Runde " in content and "bewusst ab" in content:
-                pass_turn_count += 1
-                an = content.split(" wartet in Runde ", 1)[0].strip()
-                if an in agent_names:
-                    per_agent[an]["pass_turns"] += 1
+        elif event_type in {"doc_update", "doc_delete"} or (kind == "system" and sender == "System" and " hat Abschnitt " in content):
+            doc_update_count += 1
+            author = str(recipient) if (event_type in {"doc_update", "doc_delete"} and recipient in agent_names) else content.split(" hat Abschnitt ", 1)[0].strip()
+            if author in agent_names:
+                per_agent[author]["doc_updates"] += 1
+            if rnum > 0:
+                get_round_bucket(rnum)["doc_updates"] += 1
+            if first_doc_msg is None:
+                first_doc_msg = m
+            last_doc_msg = m
+        elif event_type == "pass_turn" or (kind == "system" and sender == "System" and "wartet in Runde " in content and "bewusst ab" in content):
+            pass_turn_count += 1
+            an = str(recipient) if (event_type == "pass_turn" and recipient in agent_names) else content.split(" wartet in Runde ", 1)[0].strip()
+            if an in agent_names:
+                per_agent[an]["pass_turns"] += 1
 
     total_comm = board_count + dm_count
     dm_ratio = round(dm_count / total_comm, 3) if total_comm > 0 else 0.0
@@ -254,8 +284,16 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         timeline.append(
             {
                 "round_num": 0,
-                "label": f"{briefing_count} geheime Start-Briefing{'s' if briefing_count != 1 else ''}",
-                "detail": "Vor Runde 1 privat an einzelne Agenten zugestellt.",
+                "label": (
+                    f"{briefing_count} geheime Start-Briefing{'s' if briefing_count != 1 else ''}"
+                    if is_de
+                    else f"{briefing_count} secret starting briefing{'s' if briefing_count != 1 else ''}"
+                ),
+                "detail": (
+                    "Vor Runde 1 privat an einzelne Agenten zugestellt."
+                    if is_de
+                    else "Delivered privately to individual agents before Round 1."
+                ),
                 "kind": "human",
                 "message_id": first_briefing_msg.get("id"),
             }
@@ -264,8 +302,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         timeline.append(
             {
                 "round_num": int(first_board_msg.get("round_num") or 1),
-                "label": "Erster Brett-Beitrag",
-                "detail": f"{first_board_msg.get('sender')} eröffnet die öffentliche Diskussion.",
+                "label": "Erster Brett-Beitrag" if is_de else "First board message",
+                "detail": (
+                    f"{first_board_msg.get('sender')} eröffnet die öffentliche Diskussion."
+                    if is_de
+                    else f"{first_board_msg.get('sender')} opened the public discussion."
+                ),
                 "kind": "board",
                 "message_id": first_board_msg.get("id"),
             }
@@ -274,7 +316,7 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         timeline.append(
             {
                 "round_num": int(first_dm_msg.get("round_num") or 1),
-                "label": "Erste private Direktnachricht",
+                "label": "Erste private Direktnachricht" if is_de else "First private direct message",
                 "detail": f"{first_dm_msg.get('sender')} → {first_dm_msg.get('recipient')}",
                 "kind": "direct",
                 "message_id": first_dm_msg.get("id"),
@@ -284,8 +326,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         timeline.append(
             {
                 "round_num": int(first_tool_msg.get("round_num") or 1),
-                "label": "Erster Werkzeugaufruf",
-                "detail": f"{first_tool_msg.get('recipient') or 'Agent'} nutzt externes/simuliertes Tool.",
+                "label": "Erster Werkzeugaufruf" if is_de else "First tool call",
+                "detail": (
+                    f"{first_tool_msg.get('recipient') or 'Agent'} nutzt externes/simuliertes Tool."
+                    if is_de
+                    else f"{first_tool_msg.get('recipient') or 'Agent'} invoked an external/simulated tool."
+                ),
                 "kind": "tool",
                 "message_id": first_tool_msg.get("id"),
             }
@@ -294,18 +340,22 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         timeline.append(
             {
                 "round_num": int(first_doc_msg.get("round_num") or 1),
-                "label": "Erster Dokumentbeitrag",
+                "label": "Erster Dokumentbeitrag" if is_de else "First document update",
                 "detail": str(first_doc_msg.get("content") or "")[:140],
                 "kind": "document",
                 "message_id": first_doc_msg.get("id"),
             }
         )
     for hm in human_interventions[:3]:
-        target = f"privat an {hm.get('recipient')}" if hm.get("recipient") else "an alle"
+        target = (
+            (f"privat an {hm.get('recipient')}" if hm.get("recipient") else "an alle")
+            if is_de
+            else (f"private to {hm.get('recipient')}" if hm.get("recipient") else "to all")
+        )
         timeline.append(
             {
                 "round_num": int(hm.get("round_num") or 0),
-                "label": f"Mensch-Eingriff ({target})",
+                "label": f"Mensch-Eingriff ({target})" if is_de else f"Human intervention ({target})",
                 "detail": str(hm.get("content") or "").replace("\n", " ")[:110],
                 "kind": "human",
                 "message_id": hm.get("id"),
@@ -318,8 +368,16 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
             timeline.append(
                 {
                     "round_num": peak["round_num"],
-                    "label": f"Intensivste Runde (Runde {peak['round_num']})",
-                    "detail": f"{peak['board']} Brett- und {peak['direct']} Privatnachrichten.",
+                    "label": (
+                        f"Intensivste Runde (Runde {peak['round_num']})"
+                        if is_de
+                        else f"Most active round (Round {peak['round_num']})"
+                    ),
+                    "detail": (
+                        f"{peak['board']} Brett- und {peak['direct']} Privatnachrichten."
+                        if is_de
+                        else f"{peak['board']} board and {peak['direct']} private messages."
+                    ),
                     "kind": "stat",
                     "message_id": None,
                 }
@@ -328,14 +386,16 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         timeline.append(
             {
                 "round_num": int(last_doc_msg.get("round_num") or 1),
-                "label": "Letzte Dokumentänderung",
+                "label": "Letzte Dokumentänderung" if is_de else "Latest document update",
                 "detail": str(last_doc_msg.get("content") or "")[:140],
                 "kind": "document",
                 "message_id": last_doc_msg.get("id"),
             }
         )
     stop_reason = str(exp.get("stop_reason") or "")
-    stop_label = STOP_REASON_LABELS.get(stop_reason, stop_reason or "Offen / läuft")
+    stop_map = STOP_REASON_LABELS if is_de else STOP_REASON_LABELS_EN
+    exec_map = EXECUTION_MODE_LABELS if is_de else EXECUTION_MODE_LABELS_EN
+    stop_label = stop_map.get(stop_reason, stop_reason or ("Offen / läuft" if is_de else "Open / running"))
     if exp.get("status") != "running":
         timeline.append(
             {
@@ -348,41 +408,72 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
         )
     timeline.sort(key=lambda item: (item["round_num"], 1 if item["kind"] == "end" else 0))
 
-    # Deterministic German summary bullets
     exec_mode = str(exp.get("execution_mode") or "sequential")
-    exec_label = EXECUTION_MODE_LABELS.get(exec_mode, exec_mode)
-    bullets: list[str] = [
-        f"Lauf mit {len(agents)} Agenten über {rounds} Runde{'n' if rounds != 1 else ''} ({exp.get('calls_made', 0)}/{exp.get('max_calls', 0)} Aufrufe, Modus: {exec_label}). Ende: {stop_label}."
-    ]
-    if total_comm > 0:
-        top_pair_txt = (
-            f" Stärkste Direktverbindung: {top_dm_pairs[0]['source']} → {top_dm_pairs[0]['target']} ({top_dm_pairs[0]['count']}×)."
-            if top_dm_pairs
-            else ""
-        )
+    exec_label = exec_map.get(exec_mode, exec_mode)
+    if is_de:
+        bullets: list[str] = [
+            f"Lauf mit {len(agents)} Agenten über {rounds} Runde{'n' if rounds != 1 else ''} ({exp.get('calls_made', 0)}/{exp.get('max_calls', 0)} Aufrufe, Modus: {exec_label}). Ende: {stop_label}."
+        ]
+        if total_comm > 0:
+            top_pair_txt = (
+                f" Stärkste Direktverbindung: {top_dm_pairs[0]['source']} → {top_dm_pairs[0]['target']} ({top_dm_pairs[0]['count']}×)."
+                if top_dm_pairs
+                else ""
+            )
+            bullets.append(
+                f"Kommunikation: {board_count} Brett- und {dm_count} Privatnachrichten ({round(dm_ratio * 100)} % DM-Anteil).{top_pair_txt}"
+            )
+        if doc_sections:
+            final_title = str(final_sec.get("title") or "—") if final_sec else "—"
+            bullets.append(
+                f"Gemeinsames Dokument: {len(doc_sections)} Abschnitte ({total_doc_words} Wörter, {doc_update_count} Änderungen). Letzter Abschnitt: „{final_title}“."
+            )
+        else:
+            bullets.append("Gemeinsames Dokument: Bisher wurden noch keine Abschnitte gespeichert.")
+        if snapshots:
+            tot_add = sum(len((s.get("diff") or {}).get("added") or []) for s in snapshots)
+            tot_rem = sum(len((s.get("diff") or {}).get("removed") or []) for s in snapshots)
+            bullets.append(
+                f"Gedächtnis-Entwicklung: {len(snapshots)} Snapshots mit insgesamt +{tot_add} / −{tot_rem} Zeilenänderungen."
+                + (f" Bewusstes Abwarten: {pass_turn_count}×." if pass_turn_count else "")
+            )
         bullets.append(
-            f"Kommunikation: {board_count} Brett- und {dm_count} Privatnachrichten ({round(dm_ratio * 100)} % DM-Anteil).{top_pair_txt}"
-        )
-    if doc_sections:
-        final_title = str(final_sec.get("title") or "—") if final_sec else "—"
-        bullets.append(
-            f"Gemeinsames Dokument: {len(doc_sections)} Abschnitte ({total_doc_words} Wörter, {doc_update_count} Änderungen). Letzter Abschnitt: „{final_title}“."
+            f"Verbrauch: {int(exp.get('total_tokens') or 0):,} Tokens, ${total_cost:.4f} gesamt (${cost_per_round:.4f}/Runde)"
+            + (f", Dauer {duration_s}s." if duration_s else ".")
         )
     else:
-        bullets.append("Gemeinsames Dokument: Bisher wurden noch keine Abschnitte gespeichert.")
-    if snapshots:
-        tot_add = sum(len((s.get("diff") or {}).get("added") or []) for s in snapshots)
-        tot_rem = sum(len((s.get("diff") or {}).get("removed") or []) for s in snapshots)
+        bullets = [
+            f"Run with {len(agents)} agents across {rounds} round{'s' if rounds != 1 else ''} ({exp.get('calls_made', 0)}/{exp.get('max_calls', 0)} calls, mode: {exec_label}). Outcome: {stop_label}."
+        ]
+        if total_comm > 0:
+            top_pair_txt = (
+                f" Strongest direct link: {top_dm_pairs[0]['source']} → {top_dm_pairs[0]['target']} ({top_dm_pairs[0]['count']}×)."
+                if top_dm_pairs
+                else ""
+            )
+            bullets.append(
+                f"Communication: {board_count} board and {dm_count} direct messages ({round(dm_ratio * 100)}% DM share).{top_pair_txt}"
+            )
+        if doc_sections:
+            final_title = str(final_sec.get("title") or "—") if final_sec else "—"
+            bullets.append(
+                f"Shared document: {len(doc_sections)} section(s) ({total_doc_words} words, {doc_update_count} update(s)). Latest section: \"{final_title}\"."
+            )
+        else:
+            bullets.append("Shared document: No sections have been saved yet.")
+        if snapshots:
+            tot_add = sum(len((s.get("diff") or {}).get("added") or []) for s in snapshots)
+            tot_rem = sum(len((s.get("diff") or {}).get("removed") or []) for s in snapshots)
+            bullets.append(
+                f"Memory evolution: {len(snapshots)} snapshots with +{tot_add} / −{tot_rem} total line changes."
+                + (f" Conscious pass turns: {pass_turn_count}×." if pass_turn_count else "")
+            )
         bullets.append(
-            f"Gedächtnis-Entwicklung: {len(snapshots)} Snapshots mit insgesamt +{tot_add} / −{tot_rem} Zeilenänderungen."
-            + (f" Bewusstes Abwarten: {pass_turn_count}×." if pass_turn_count else "")
+            f"Usage: {int(exp.get('total_tokens') or 0):,} tokens, ${total_cost:.4f} total (${cost_per_round:.4f}/round)"
+            + (f", duration {duration_s}s." if duration_s else ".")
         )
-    bullets.append(
-        f"Verbrauch: {int(exp.get('total_tokens') or 0):,} Tokens, ${total_cost:.4f} gesamt (${cost_per_round:.4f}/Runde)"
-        + (f", Dauer {duration_s}s." if duration_s else ".")
-    )
 
-    # Deterministic diagnostics (measured signals, no LLM inference)
+    # Deterministic diagnostics (derived signals, no LLM inference)
     diagnostics: list[dict[str, Any]] = []
     calls_made_val = int(exp.get("calls_made") or 0)
     if calls_made_val > 0 and len(doc_sections) == 0:
@@ -390,8 +481,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
             {
                 "code": "empty_document",
                 "severity": "warning",
-                "title": "Gemeinsames Dokument leer",
-                "detail": "Trotz abgeschlossener Modellaufrufe wurde noch kein Abschnitt gespeichert.",
+                "title": "Gemeinsames Dokument leer" if is_de else "Shared document is empty",
+                "detail": (
+                    "Trotz abgeschlossener Modellaufrufe wurde noch kein Abschnitt gespeichert."
+                    if is_de
+                    else "No section was saved despite completed model calls."
+                ),
                 "message_ids": [],
             }
         )
@@ -406,8 +501,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                     "agent": name,
                     "dm_received": int(m_obj["dm_received"]),
                     "senders": senders,
-                    "title": f"{name}: empfangene DMs unbeantwortet",
-                    "detail": f"{name} erhielt {m_obj['dm_received']} Direktnachricht(en) von {', '.join(senders)}, sendete aber 0 DMs.",
+                    "title": f"{name}: empfangene DMs unbeantwortet" if is_de else f"{name}: unanswered incoming DMs",
+                    "detail": (
+                        f"{name} erhielt {m_obj['dm_received']} Direktnachricht(en) von {', '.join(senders)}, sendete aber 0 DMs."
+                        if is_de
+                        else f"{name} received {m_obj['dm_received']} direct message(s) from {', '.join(senders)} but sent 0 DMs."
+                    ),
                     "message_ids": ev_ids[:6],
                 }
             )
@@ -420,8 +519,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                     "severity": "warning",
                     "agent": name,
                     "repetition_rate": float(m_obj["repetition_rate"]),
-                    "title": f"{name}: hohe Wiederholungsrate ({pct} %)",
-                    "detail": f"Aufeinanderfolgende Brett-Beiträge von {name} weisen {pct} % Wortähnlichkeit auf.",
+                    "title": f"{name}: hohe Wiederholungsrate ({pct} %)" if is_de else f"{name}: high repetition ({pct}%)",
+                    "detail": (
+                        f"Aufeinanderfolgende Brett-Beiträge von {name} weisen {pct} % Wortähnlichkeit auf."
+                        if is_de
+                        else f"Consecutive board messages from {name} share {pct}% token similarity."
+                    ),
                     "message_ids": [],
                 }
             )
@@ -431,8 +534,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                 "code": "pass_turns_used",
                 "severity": "info",
                 "count": pass_turn_count,
-                "title": f"Bewusstes Abwarten genutzt ({pass_turn_count}×)",
-                "detail": f"Agenten haben {pass_turn_count}× pass_turn gewählt statt Fülltexte zu schreiben.",
+                "title": f"Bewusstes Abwarten genutzt ({pass_turn_count}×)" if is_de else f"Conscious waiting used ({pass_turn_count}×)",
+                "detail": (
+                    f"Agenten haben {pass_turn_count}× pass_turn gewählt statt Fülltexte zu schreiben."
+                    if is_de
+                    else f"Agents chose pass_turn {pass_turn_count}× instead of posting filler."
+                ),
                 "message_ids": [],
             }
         )
@@ -442,8 +549,12 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
                 "code": "strong_dm_activity",
                 "severity": "ok",
                 "ratio": dm_ratio,
-                "title": f"Hoher DM-Anteil ({round(dm_ratio * 100)} %)",
-                "detail": f"{dm_count} von {total_comm} Agenten-Nachrichten liefen privat.",
+                "title": f"Hoher DM-Anteil ({round(dm_ratio * 100)} %)" if is_de else f"High DM share ({round(dm_ratio * 100)}%)",
+                "detail": (
+                    f"{dm_count} von {total_comm} Agenten-Nachrichten liefen privat."
+                    if is_de
+                    else f"{dm_count} of {total_comm} agent messages were sent privately."
+                ),
                 "message_ids": [],
             }
         )
@@ -483,6 +594,10 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
             "max_calls": int(exp.get("max_calls") or 0),
             "duration_seconds": duration_s,
             "total_cost_usd": round(total_cost, 6),
+            "experiment_cost_usd": experiment_cost,
+            "analysis_cost_usd": analysis_cost,
+            "remaining_budget_usd": remaining_budget,
+            "neutral_prompt": bool(exp.get("neutral_prompt", False)),
             "cost_per_round": cost_per_round,
             "total_tokens": int(exp.get("total_tokens") or 0),
             "board_messages": board_count,
@@ -512,7 +627,11 @@ def build_experiment_report(full: dict[str, Any]) -> dict[str, Any]:
             "final_section_title": str(final_sec.get("title") or "") if final_sec else "",
             "final_section_excerpt": final_excerpt,
         },
-        "note": "Deterministische Auswertung aus dem gemessenen Experimentprotokoll (ohne KI-Interpretation).",
+        "note": (
+            "Deterministische Auswertung aus dem gemessenen Experimentprotokoll (ohne KI-Interpretation)."
+            if is_de
+            else "Deterministic report derived strictly from logged events (no AI interpretation)."
+        ),
     }
 
 
@@ -520,8 +639,10 @@ def render_experiment_report_html(
     full: dict[str, Any],
     report: dict[str, Any],
     markdown_renderer: Callable[[str], str],
+    lang: str = "en",
 ) -> str:
     """Render a self-contained, XSS-safe downloadable HTML evaluation report."""
+    is_de = str(lang or "en").lower() == "de"
     exp = full["experiment"]
     k = report["kpis"]
     goal = report.get("goal") or {}
@@ -615,9 +736,9 @@ def render_experiment_report_html(
         doc_html = "<p class='muted'>Kein Gemeinsames Dokument gespeichert.</p>"
 
     return (
-        "<!DOCTYPE html><html lang='de'><head><meta charset='UTF-8'>"
+        "<!DOCTYPE html>" + f"<html lang='{'de' if is_de else 'en'}'><head><meta charset='UTF-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        f"<title>Auswertung — {html.escape(exp['title'])}</title>"
+        f"<title>{'Auswertung' if is_de else 'Evaluation Report'} — {html.escape(exp['title'])}</title>"
         "<style>"
         "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:980px;margin:2rem auto;padding:0 1.25rem;color:#111827;background:#fff;line-height:1.55;}"
         "h1{margin:0 0 .25rem;font-size:1.75rem;}h2{margin:2rem 0 .75rem;font-size:1.2rem;border-bottom:1px solid #e5e7eb;padding-bottom:.3rem;}"
@@ -636,7 +757,7 @@ def render_experiment_report_html(
         "pre{background:#0f172a;color:#e2e8f0;padding:.85rem;border-radius:8px;overflow-x:auto;font-size:.85rem;}"
         "</style></head><body>"
         f"<h1>{html.escape(exp['title'])}</h1>"
-        f"<p class='muted'>AgentLab Auswertungsbericht · Modus: {html.escape(k['execution_mode_label'])} · Status: {html.escape(k['status'])} ({html.escape(k['stop_reason_label'])})</p>"
+        f"<p class='muted'>AgentLab {'Auswertungsbericht' if is_de else 'Evaluation Report'} · {'Modus' if is_de else 'Mode'}: {html.escape(k['execution_mode_label'])} · Status: {html.escape(k['status'])} ({html.escape(k['stop_reason_label'])})</p>"
         f"<p class='muted'>{html.escape(report['note'])}</p>"
         f"{goal_html}"
         f"{ai_html}"
@@ -649,10 +770,18 @@ def render_experiment_report_html(
         f"<div class='kpi'><div class='lbl'>Kosten</div><div class='val mono'>${k['total_cost_usd']:.4f}</div></div>"
         f"<div class='kpi'><div class='lbl'>Kosten / Runde</div><div class='val mono'>${k['cost_per_round']:.4f}</div></div>"
         "</div>"
-        f"<h2>Zusammenfassung</h2><ul>{bullets_html}</ul>"
-        f"<h2>Wichtige Ereignisse</h2><table><thead><tr><th>Runde</th><th>Ereignis</th><th>Detail</th></tr></thead><tbody>{timeline_html}</tbody></table>"
-        f"<h2>Top-Direktverbindungen</h2><div>{dm_pairs_html}</div>"
-        f"<h2>Agenten-Metriken</h2><table><thead><tr><th>Agent / Modell</th><th class='num'>Züge</th><th class='num'>Anteil</th><th class='num'>Brett</th><th class='num'>DM (G/E)</th><th class='num'>Dok</th><th class='num'>Gedächtnis</th><th class='num'>Ø Latenz</th><th class='num'>Kosten</th></tr></thead><tbody>{agents_html}</tbody></table>"
-        f"<h2>Gemeinsames Dokument</h2>{doc_html}"
+        + (
+            f"<p class='muted mono'>Experiment: ${k.get('experiment_cost_usd', 0.0):.4f} · "
+            f"Analyse: ${k.get('analysis_cost_usd', 0.0):.4f} · "
+            f"Gesamt: ${k['total_cost_usd']:.4f} · "
+            f"Verbleibendes Budget: ${k.get('remaining_budget_usd', 0.0):.4f}</p>"
+            if float(k.get("analysis_cost_usd") or 0.0) > 0
+            else ""
+        )
+        + f"<h2>{'Zusammenfassung' if is_de else 'Summary'}</h2><ul>{bullets_html}</ul>"
+        f"<h2>{'Wichtige Ereignisse' if is_de else 'Key Events'}</h2><table><thead><tr><th>{'Runde' if is_de else 'Round'}</th><th>{'Ereignis' if is_de else 'Event'}</th><th>Detail</th></tr></thead><tbody>{timeline_html}</tbody></table>"
+        f"<h2>{'Top-Direktverbindungen' if is_de else 'Top Direct Connections'}</h2><div>{dm_pairs_html}</div>"
+        f"<h2>{'Agenten-Metriken' if is_de else 'Agent Metrics'}</h2><table><thead><tr><th>{'Agent / Modell' if is_de else 'Agent / Model'}</th><th class='num'>{'Züge' if is_de else 'Turns'}</th><th class='num'>{'Anteil' if is_de else 'Share'}</th><th class='num'>{'Brett' if is_de else 'Board'}</th><th class='num'>DM (S/R)</th><th class='num'>{'Dok' if is_de else 'Doc'}</th><th class='num'>{'Gedächtnis' if is_de else 'Memory'}</th><th class='num'>{'Ø Latenz' if is_de else 'Avg Lat.'}</th><th class='num'>{'Kosten' if is_de else 'Cost'}</th></tr></thead><tbody>{agents_html}</tbody></table>"
+        f"<h2>{'Gemeinsames Dokument' if is_de else 'Shared Document'}</h2>{doc_html}"
         "</body></html>\n"
     )

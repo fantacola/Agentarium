@@ -37,22 +37,13 @@ def _enrich_runtime_exp(exp_state: dict[str, Any], ctx: RunContext, agents: list
 
 
 class ExecutionStrategy(ABC):
-    """Interface for agent scheduling strategies (sequential in v1, parallelizable in v2)."""
+    """Interface for agent scheduling strategies."""
 
     name: str = "abstract"
 
     @abstractmethod
     async def run(self, ctx: RunContext) -> tuple[str, Optional[str], Optional[str]]:
         """Execute experiment and return (final_status, stop_reason, error_message)."""
-
-
-class ParallelRoundStrategy(ExecutionStrategy):
-    """Placeholder interface reserved for future parallel round execution (v2)."""
-
-    name: str = "parallel"
-
-    async def run(self, ctx: RunContext) -> tuple[str, Optional[str], Optional[str]]:
-        raise NotImplementedError("Parallel execution is reserved for v2.")
 
 
 class SequentialStrategy(ExecutionStrategy):
@@ -87,9 +78,10 @@ class SequentialStrategy(ExecutionStrategy):
                 experiment_id=exp_id,
                 round_num=round_num,
                 sender="System",
-                recipient=None,
+                recipient=agent_name,
                 kind="system",
-                content=f"{agent_name} wartet in Runde {round_num} bewusst ab.",
+                content=f"{agent_name} passed turn in Round {round_num}.",
+                event_type="pass_turn",
             )
             ctx.event_bus.publish(exp_id, "message", pass_msg)
             return doc_changed, tool_used, exp_state
@@ -148,6 +140,7 @@ class SequentialStrategy(ExecutionStrategy):
                     recipient=agent_name,
                     kind="system",
                     content=f"[{tool_prefix} · {tc.tool}] {tc.arg}\n{out_text}",
+                    event_type="tool_call",
                 )
                 ctx.event_bus.publish(exp_id, "message", tool_msg)
             updated_exp = ctx.db.update_experiment(
@@ -170,9 +163,10 @@ class SequentialStrategy(ExecutionStrategy):
                             experiment_id=exp_id,
                             round_num=round_num,
                             sender="System",
-                            recipient=None,
+                            recipient=agent_name,
                             kind="system",
-                            content=f"{agent_name} hat Abschnitt „{deleted_sec['title']}“ aus dem Gemeinsamen Dokument entfernt.",
+                            content=f"{agent_name} removed section \"{deleted_sec['title']}\" from the shared document.",
+                            event_type="doc_delete",
                         )
                         ctx.event_bus.publish(exp_id, "message", sys_doc_msg)
                     continue
@@ -206,21 +200,22 @@ class SequentialStrategy(ExecutionStrategy):
                 any_doc_event = True
                 word_count = len(saved_sec["content"].split())
                 if doc_upd.mode == "patch" and saved_sec["version"] > 1:
-                    action_label = "gezielt angepasst (patch)"
+                    action_label = "patched"
                 elif doc_upd.mode == "append" and saved_sec["version"] > 1:
-                    action_label = "ergänzt"
+                    action_label = "appended"
                 else:
-                    action_label = "gespeichert"
+                    action_label = "saved"
                 sys_doc_msg = ctx.db.add_message(
                     experiment_id=exp_id,
                     round_num=round_num,
                     sender="System",
-                    recipient=None,
+                    recipient=agent_name,
                     kind="system",
                     content=(
-                        f"{agent_name} hat Abschnitt „{saved_sec['title']}“ "
-                        f"(v{saved_sec['version']}, {word_count} Wörter) im Gemeinsamen Dokument {action_label}."
+                        f"{agent_name} {action_label} section \"{saved_sec['title']}\" "
+                        f"(v{saved_sec['version']}, {word_count} words) in the shared document."
                     ),
+                    event_type="doc_update",
                 )
                 ctx.event_bus.publish(exp_id, "message", sys_doc_msg)
             if any_doc_event:
@@ -264,7 +259,8 @@ class SequentialStrategy(ExecutionStrategy):
             sender="System",
             recipient=None,
             kind="system",
-            content=f"Runde {round_num} (Simultan): {len(buffered)} gleichzeitige Entscheidungen veröffentlicht.",
+            content=f"Round {round_num} (Simultaneous): {len(buffered)} concurrent decisions published.",
+            event_type="simultaneous_flush",
         )
         ctx.event_bus.publish(exp_id, "message", sim_msg)
         return any_doc, any_tool, exp_state
@@ -303,7 +299,7 @@ class SequentialStrategy(ExecutionStrategy):
                 ordered_agents = list(agents)
 
             if start_idx == 0 and exec_mode in {"rotating", "random"} and round_num >= 1:
-                mode_label = "Rotierend" if exec_mode == "rotating" else "Zufällig"
+                mode_label = "Rotating" if exec_mode == "rotating" else "Random"
                 order_names = " → ".join(a["name"] for a in ordered_agents)
                 order_msg = ctx.db.add_message(
                     experiment_id=exp_id,
@@ -311,7 +307,7 @@ class SequentialStrategy(ExecutionStrategy):
                     sender="System",
                     recipient=None,
                     kind="system",
-                    content=f"Runde {round_num} · Reihenfolge ({mode_label}): {order_names}",
+                    content=f"Round {round_num} · Order ({mode_label}): {order_names}",
                 )
                 ctx.event_bus.publish(exp_id, "message", order_msg)
 
@@ -331,18 +327,29 @@ class SequentialStrategy(ExecutionStrategy):
             human_msg_in_round = False
             tool_used_in_round = False
 
-            for agent_index in range(start_idx, len(ordered_agents)):
-                agent_snapshot = ordered_agents[agent_index]
+            agent_index = start_idx
+            while agent_index < len(ordered_agents):
                 if await _wait_if_paused(ctx):
                     return "stopped", "user_stopped", None
 
-                # Support manually choosing which agent goes next during paused/manual step
+                # Support manually choosing which agent goes next by reordering the remaining round queue
                 if ctx.next_forced_agent:
                     forced_name = ctx.next_forced_agent
                     ctx.next_forced_agent = None
-                    forced_match = next((a for a in agents if a["name"] == forced_name), None)
-                    if forced_match is not None:
-                        agent_snapshot = forced_match
+                    rem_idx = next(
+                        (i for i in range(agent_index, len(ordered_agents)) if ordered_agents[i]["name"] == forced_name),
+                        None,
+                    )
+                    if rem_idx is not None:
+                        if rem_idx != agent_index:
+                            chosen = ordered_agents.pop(rem_idx)
+                            ordered_agents.insert(agent_index, chosen)
+                    else:
+                        forced_match = next((a for a in agents if a["name"] == forced_name), None)
+                        if forced_match is not None:
+                            ordered_agents.insert(agent_index, forced_match)
+
+                agent_snapshot = ordered_agents[agent_index]
 
                 exp_state = ctx.db.get_experiment(exp_id)
                 if not exp_state:
@@ -500,8 +507,17 @@ class SequentialStrategy(ExecutionStrategy):
                         total_tokens=int(exp_state.get("total_tokens", 0)) + err_total_tokens,
                         total_cost_usd=round(float(exp_state.get("total_cost_usd", 0.0)) + added_err_cost, 8),
                         active_agent=None,
-                        next_agent_index=next_idx,
+                        next_agent_index=agent_index,
                     )
+                    if is_simultaneous and buffered_outputs:
+                        await self._flush_simultaneous_buffer(
+                            ctx=ctx,
+                            exp_id=exp_id,
+                            round_num=round_num,
+                            buffered=buffered_outputs,
+                            all_agents=all_agents,
+                            exp_state=exp_state or {},
+                        )
                     if exp_state:
                         ctx.event_bus.publish(exp_id, "experiment", _enrich_runtime_exp(exp_state, ctx, all_agents))
                     return "error", "provider_error", err_text
@@ -713,6 +729,7 @@ class SequentialStrategy(ExecutionStrategy):
                             ctx.event_bus.publish(exp_id, "experiment", _enrich_runtime_exp(cur_state, ctx, all_agents))
                             if await _wait_if_paused(ctx):
                                 return "stopped", "user_stopped", None
+                            agent_index += 1
                             continue
 
                 # Inter-turn breathing room (interruptible by Pause or Stop)
@@ -720,6 +737,7 @@ class SequentialStrategy(ExecutionStrategy):
                     await _sleep_between_turns(ctx)
                     if await _wait_if_paused(ctx):
                         return "stopped", "user_stopped", None
+                agent_index += 1
 
             if is_simultaneous and buffered_outputs:
                 dc, tu, exp_state = await self._flush_simultaneous_buffer(

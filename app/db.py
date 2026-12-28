@@ -78,8 +78,8 @@ class Database:
                         id TEXT PRIMARY KEY,
                         title TEXT NOT NULL,
                         prompt TEXT NOT NULL,
-                        mode TEXT NOT NULL CHECK(mode IN ('demo', 'live')),
-                        provider TEXT NOT NULL CHECK(provider IN ('demo', 'openrouter')),
+                        mode TEXT NOT NULL CHECK(mode IN ('demo', 'live', 'local')),
+                        provider TEXT NOT NULL CHECK(provider IN ('demo', 'openrouter', 'local')),
                         model TEXT NOT NULL,
                         agent_count INTEGER NOT NULL,
                         execution_mode TEXT NOT NULL DEFAULT 'sequential',
@@ -205,6 +205,70 @@ class Database:
                     conn.execute("ALTER TABLE experiments ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
                 if "ai_report_json" not in cols:
                     conn.execute("ALTER TABLE experiments ADD COLUMN ai_report_json TEXT NOT NULL DEFAULT ''")
+                if "neutral_prompt" not in cols:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN neutral_prompt INTEGER NOT NULL DEFAULT 0")
+                msg_cols = {r["name"] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+                if "event_type" not in msg_cols:
+                    conn.execute("ALTER TABLE messages ADD COLUMN event_type TEXT NOT NULL DEFAULT ''")
+                # Migrate legacy experiments CHECK constraints to allow mode/provider='local'
+                ddl_row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='experiments'"
+                ).fetchone()
+                if ddl_row and "'local'" not in str(ddl_row["sql"] or ""):
+                    all_cols = [r["name"] for r in conn.execute("PRAGMA table_info(experiments)").fetchall()]
+                    col_list_sql = ", ".join(all_cols)
+                    conn.commit()
+                    conn.execute("PRAGMA foreign_keys = OFF")
+                    try:
+                        conn.execute(
+                            """
+                            CREATE TABLE experiments_new (
+                                id TEXT PRIMARY KEY,
+                                title TEXT NOT NULL,
+                                prompt TEXT NOT NULL,
+                                mode TEXT NOT NULL CHECK(mode IN ('demo', 'live', 'local')),
+                                provider TEXT NOT NULL CHECK(provider IN ('demo', 'openrouter', 'local')),
+                                model TEXT NOT NULL,
+                                agent_count INTEGER NOT NULL,
+                                execution_mode TEXT NOT NULL DEFAULT 'sequential',
+                                status TEXT NOT NULL CHECK(status IN ('idle', 'running', 'completed', 'stopped', 'error')),
+                                stop_reason TEXT,
+                                error_message TEXT,
+                                max_calls INTEGER NOT NULL,
+                                max_duration_seconds INTEGER NOT NULL,
+                                max_output_tokens INTEGER NOT NULL,
+                                max_cost_usd REAL NOT NULL,
+                                calls_made INTEGER NOT NULL DEFAULT 0,
+                                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                                total_tokens INTEGER NOT NULL DEFAULT 0,
+                                total_cost_usd REAL NOT NULL DEFAULT 0.0,
+                                cost_missing INTEGER NOT NULL DEFAULT 0,
+                                current_round INTEGER NOT NULL DEFAULT 0,
+                                active_agent TEXT,
+                                created_at TEXT NOT NULL,
+                                started_at TEXT,
+                                ended_at TEXT,
+                                turn_delay_seconds REAL NOT NULL DEFAULT 0.0,
+                                pause_after_round INTEGER NOT NULL DEFAULT 0,
+                                sandbox_env TEXT NOT NULL DEFAULT 'none',
+                                sandbox_state TEXT NOT NULL DEFAULT '',
+                                next_agent_index INTEGER NOT NULL DEFAULT 0,
+                                is_favorite INTEGER NOT NULL DEFAULT 0,
+                                is_archived INTEGER NOT NULL DEFAULT 0,
+                                ai_report_json TEXT NOT NULL DEFAULT '',
+                                neutral_prompt INTEGER NOT NULL DEFAULT 0
+                            )
+                            """
+                        )
+                        conn.execute(
+                            f"INSERT INTO experiments_new ({col_list_sql}) SELECT {col_list_sql} FROM experiments"
+                        )
+                        conn.execute("DROP TABLE experiments")
+                        conn.execute("ALTER TABLE experiments_new RENAME TO experiments")
+                        conn.commit()
+                    finally:
+                        conn.execute("PRAGMA foreign_keys = ON")
                 agent_cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
                 if "model" not in agent_cols:
                     conn.execute("ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT ''")
@@ -222,6 +286,7 @@ class Database:
         d["next_agent_index"] = int(d.get("next_agent_index", 0) or 0)
         d["is_favorite"] = bool(d.get("is_favorite", 0))
         d["is_archived"] = bool(d.get("is_archived", 0))
+        d["neutral_prompt"] = bool(d.get("neutral_prompt", 0))
         raw_ai = str(d.get("ai_report_json") or "")
         d["ai_report_json"] = raw_ai
         if raw_ai:
@@ -301,6 +366,7 @@ class Database:
         agent_models: Optional[list[str]] = None,
         sandbox_env: str = "none",
         sandbox_state: str = "",
+        neutral_prompt: bool = False,
     ) -> dict[str, Any]:
         exp_id = str(uuid.uuid4())
         now = utc_now_iso()
@@ -313,8 +379,8 @@ class Database:
                         id, title, prompt, mode, provider, model, agent_count,
                         execution_mode, status, max_calls, max_duration_seconds,
                         max_output_tokens, max_cost_usd, turn_delay_seconds,
-                        pause_after_round, sandbox_env, sandbox_state, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        pause_after_round, sandbox_env, sandbox_state, neutral_prompt, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         exp_id,
@@ -333,6 +399,7 @@ class Database:
                         int(bool(pause_after_round)),
                         (sandbox_env or "none").strip() or "none",
                         sandbox_state or "",
+                        int(bool(neutral_prompt)),
                         now,
                     ),
                 )
@@ -738,6 +805,7 @@ class Database:
         recipient: Optional[str],
         kind: str,
         content: str,
+        event_type: str = "",
     ) -> dict[str, Any]:
         now = utc_now_iso()
         with self._lock:
@@ -745,10 +813,10 @@ class Database:
             try:
                 cur = conn.execute(
                     """
-                    INSERT INTO messages (experiment_id, round_num, sender, recipient, kind, content, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO messages (experiment_id, round_num, sender, recipient, kind, content, event_type, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (experiment_id, round_num, sender, recipient, kind, content, now),
+                    (experiment_id, round_num, sender, recipient, kind, content, (event_type or "").strip(), now),
                 )
                 msg_id = cur.lastrowid
                 row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
@@ -930,6 +998,296 @@ class Database:
                 return int(row[0] or 0), float(row[1] or 0.0)
             finally:
                 conn.close()
+
+    def count_experiments(self) -> int:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM experiments").fetchone()
+                return int(row[0] or 0)
+            finally:
+                conn.close()
+
+    def import_experiment_full(
+        self,
+        payload: dict[str, Any],
+        *,
+        preserve_id: bool = False,
+    ) -> dict[str, Any]:
+        """Import a complete experiment JSON snapshot (remapping message IDs and evidence_ids)."""
+        if not isinstance(payload, dict):
+            raise ValueError("Import payload must be a JSON object.")
+        exp_in = payload.get("experiment")
+        agents_in = payload.get("agents")
+        if not isinstance(exp_in, dict):
+            raise ValueError("Missing 'experiment' object in import JSON.")
+        title = str(exp_in.get("title") or "").strip()[:200]
+        prompt = str(exp_in.get("prompt") or "").strip()[:6000]
+        if not title or len(prompt) < 5:
+            raise ValueError("Imported experiment requires a non-empty title and prompt.")
+        if not isinstance(agents_in, list) or not (2 <= len(agents_in) <= 8):
+            raise ValueError("Imported experiment must include between 2 and 8 agents.")
+
+        now = utc_now_iso()
+        mode_in = str(exp_in.get("mode") or "demo")
+        mode = mode_in if mode_in in {"demo", "live", "local"} else "demo"
+        prov_in = str(exp_in.get("provider") or ("demo" if mode == "demo" else ("local" if mode == "local" else "openrouter")))
+        provider = prov_in if prov_in in {"demo", "openrouter", "local"} else "demo"
+        status_in = str(exp_in.get("status") or "completed")
+        status = status_in if status_in in {"idle", "completed", "stopped", "error"} else "completed"
+        exec_in = str(exp_in.get("execution_mode") or "sequential")
+        exec_mode = exec_in if exec_in in {"sequential", "rotating", "random", "simultaneous", "manual"} else "sequential"
+
+        candidate_id = str(exp_in.get("id") or "").strip() if preserve_id else ""
+        with self._lock:
+            conn = self._connect()
+            try:
+                exp_id = str(uuid.uuid4())
+                if candidate_id and len(candidate_id) <= 80:
+                    exists = conn.execute("SELECT 1 FROM experiments WHERE id = ?", (candidate_id,)).fetchone()
+                    if not exists:
+                        exp_id = candidate_id
+
+                conn.execute(
+                    """
+                    INSERT INTO experiments (
+                        id, title, prompt, mode, provider, model, agent_count,
+                        execution_mode, status, stop_reason, error_message,
+                        max_calls, max_duration_seconds, max_output_tokens, max_cost_usd,
+                        calls_made, prompt_tokens, completion_tokens, total_tokens,
+                        total_cost_usd, cost_missing, current_round, active_agent,
+                        created_at, started_at, ended_at, turn_delay_seconds,
+                        pause_after_round, sandbox_env, sandbox_state, next_agent_index,
+                        is_favorite, is_archived, ai_report_json, neutral_prompt
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+                    """,
+                    (
+                        exp_id,
+                        title,
+                        prompt,
+                        mode,
+                        provider,
+                        str(exp_in.get("model") or "demo")[:150],
+                        len(agents_in),
+                        exec_mode,
+                        status,
+                        exp_in.get("stop_reason"),
+                        exp_in.get("error_message"),
+                        max(1, int(exp_in.get("max_calls") or 12)),
+                        max(10, int(exp_in.get("max_duration_seconds") or 180)),
+                        max(100, int(exp_in.get("max_output_tokens") or 2800)),
+                        float(exp_in.get("max_cost_usd") or 2.0),
+                        int(exp_in.get("calls_made") or 0),
+                        int(exp_in.get("prompt_tokens") or 0),
+                        int(exp_in.get("completion_tokens") or 0),
+                        int(exp_in.get("total_tokens") or 0),
+                        float(exp_in.get("total_cost_usd") or 0.0),
+                        int(bool(exp_in.get("cost_missing", False))),
+                        int(exp_in.get("current_round") or 0),
+                        str(exp_in.get("created_at") or now),
+                        exp_in.get("started_at"),
+                        exp_in.get("ended_at") or now,
+                        float(exp_in.get("turn_delay_seconds") or 0.0),
+                        int(bool(exp_in.get("pause_after_round", False))),
+                        str(exp_in.get("sandbox_env") or "none"),
+                        str(exp_in.get("sandbox_state") or ""),
+                        int(exp_in.get("next_agent_index") or 0),
+                        int(bool(exp_in.get("is_favorite", False))),
+                        int(bool(exp_in.get("is_archived", False))),
+                        int(bool(exp_in.get("neutral_prompt", False))),
+                    ),
+                )
+
+                for idx, a in enumerate(agents_in):
+                    if not isinstance(a, dict):
+                        continue
+                    a_name = str(a.get("name") or f"Agent-{idx + 1}")[:64]
+                    a_status = str(a.get("status") or "completed")
+                    if a_status == "thinking":
+                        a_status = "completed"
+                    conn.execute(
+                        """
+                        INSERT INTO agents (
+                            id, experiment_id, name, color, model, status, status_note,
+                            working_notes, turns_completed, prompt_tokens, completion_tokens,
+                            total_cost_usd, last_active_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            str(uuid.uuid4()),
+                            exp_id,
+                            a_name,
+                            str(a.get("color") or AGENT_COLORS[idx % len(AGENT_COLORS)]),
+                            str(a.get("model") or exp_in.get("model") or "")[:150],
+                            a_status,
+                            str(a.get("status_note") or "")[:200],
+                            str(a.get("working_notes") or "")[:8000],
+                            int(a.get("turns_completed") or 0),
+                            int(a.get("prompt_tokens") or 0),
+                            int(a.get("completion_tokens") or 0),
+                            float(a.get("total_cost_usd") or 0.0),
+                            a.get("last_active_at"),
+                        ),
+                    )
+
+                msg_id_map: dict[int, int] = {}
+                for m in (payload.get("messages") or [])[:1000]:
+                    if not isinstance(m, dict):
+                        continue
+                    kind_in = str(m.get("kind") or "board")
+                    kind = kind_in if kind_in in {"board", "direct", "human", "system"} else "board"
+                    cur = conn.execute(
+                        """
+                        INSERT INTO messages (experiment_id, round_num, sender, recipient, kind, content, event_type, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            exp_id,
+                            int(m.get("round_num") or 0),
+                            str(m.get("sender") or "System")[:64],
+                            str(m["recipient"])[:64] if m.get("recipient") else None,
+                            kind,
+                            str(m.get("content") or "")[:16000],
+                            str(m.get("event_type") or "")[:40],
+                            str(m.get("created_at") or now),
+                        ),
+                    )
+                    if m.get("id") is not None and cur.lastrowid is not None:
+                        try:
+                            msg_id_map[int(m["id"])] = int(cur.lastrowid)
+                        except (TypeError, ValueError):
+                            pass
+
+                for c in (payload.get("model_calls") or [])[:500]:
+                    if not isinstance(c, dict):
+                        continue
+                    c_status = str(c.get("status") or "ok")
+                    if c_status not in {"ok", "missing_cost", "error"}:
+                        c_status = "ok"
+                    conn.execute(
+                        """
+                        INSERT INTO model_calls (
+                            experiment_id, agent_name, round_num, provider, model,
+                            prompt_tokens, completion_tokens, total_tokens,
+                            reported_cost_usd, latency_ms, status, error_message, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            exp_id,
+                            str(c.get("agent_name") or "Agent-1")[:64],
+                            int(c.get("round_num") or 0),
+                            str(c.get("provider") or provider)[:40],
+                            str(c.get("model") or "")[:150],
+                            int(c.get("prompt_tokens") or 0),
+                            int(c.get("completion_tokens") or 0),
+                            int(c.get("total_tokens") or 0),
+                            c.get("reported_cost_usd"),
+                            int(c.get("latency_ms") or 0),
+                            c_status,
+                            str(c["error_message"])[:400] if c.get("error_message") else None,
+                            str(c.get("created_at") or now),
+                        ),
+                    )
+
+                for sec in (payload.get("document_sections") or [])[:100]:
+                    if not isinstance(sec, dict):
+                        continue
+                    sec_key = re.sub(r"[^a-z0-9_-]+", "-", str(sec.get("section_key") or "section").lower()).strip("-_")[:80] or "section"
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO document_sections (
+                            experiment_id, section_key, title, order_index, content, author, version, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            exp_id,
+                            sec_key,
+                            str(sec.get("title") or sec_key)[:160],
+                            int(sec.get("order_index") or 100),
+                            str(sec.get("content") or "")[:24000],
+                            str(sec.get("author") or "Agent-1")[:64],
+                            max(1, int(sec.get("version") or 1)),
+                            str(sec.get("updated_at") or now),
+                        ),
+                    )
+
+                for snap in (payload.get("memory_snapshots") or [])[:500]:
+                    if not isinstance(snap, dict):
+                        continue
+                    ctx_obj = snap.get("context_summary")
+                    if isinstance(ctx_obj, dict):
+                        ctx_copy = dict(ctx_obj)
+                        if isinstance(ctx_copy.get("visible_messages"), list):
+                            remapped_vis = []
+                            for vm in ctx_copy["visible_messages"]:
+                                if isinstance(vm, dict):
+                                    vm_copy = dict(vm)
+                                    if vm_copy.get("id") is not None:
+                                        try:
+                                            old_mid = int(vm_copy["id"])
+                                            if old_mid in msg_id_map:
+                                                vm_copy["id"] = msg_id_map[old_mid]
+                                        except (TypeError, ValueError):
+                                            pass
+                                    remapped_vis.append(vm_copy)
+                            ctx_copy["visible_messages"] = remapped_vis
+                        ctx_json = json.dumps(ctx_copy, ensure_ascii=False)
+                    else:
+                        ctx_json = "{}"
+                    conn.execute(
+                        """
+                        INSERT INTO agent_turn_snapshots (
+                            experiment_id, agent_name, round_num, turn_num,
+                            working_notes_before, working_notes_after, status_note,
+                            visible_message_count, document_section_count,
+                            context_summary_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            exp_id,
+                            str(snap.get("agent_name") or "Agent-1")[:64],
+                            int(snap.get("round_num") or 1),
+                            int(snap.get("turn_num") or 1),
+                            str(snap.get("working_notes_before") or "")[:8000],
+                            str(snap.get("working_notes_after") or "")[:8000],
+                            str(snap.get("status_note") or "")[:200],
+                            int(snap.get("visible_message_count") or 0),
+                            int(snap.get("document_section_count") or 0),
+                            ctx_json,
+                            str(snap.get("created_at") or now),
+                        ),
+                    )
+
+                ai_raw = exp_in.get("ai_report")
+                if ai_raw is None and exp_in.get("ai_report_json"):
+                    try:
+                        ai_raw = json.loads(str(exp_in["ai_report_json"]))
+                    except Exception:
+                        ai_raw = None
+                if isinstance(ai_raw, dict):
+                    ai_copy = json.loads(json.dumps(ai_raw))
+                    for list_key in ("what_worked", "what_went_wrong"):
+                        if isinstance(ai_copy.get(list_key), list):
+                            for item in ai_copy[list_key]:
+                                if isinstance(item, dict) and isinstance(item.get("evidence_ids"), list):
+                                    new_ids = []
+                                    for old_id in item["evidence_ids"]:
+                                        try:
+                                            oid = int(old_id)
+                                            if oid in msg_id_map:
+                                                new_ids.append(msg_id_map[oid])
+                                        except (TypeError, ValueError):
+                                            pass
+                                    item["evidence_ids"] = new_ids
+                    conn.execute(
+                        "UPDATE experiments SET ai_report_json = ? WHERE id = ?",
+                        (json.dumps(ai_copy, ensure_ascii=False), exp_id),
+                    )
+
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_experiment_full(exp_id)  # type: ignore[return-value]
 
     def delete_experiment(self, exp_id: str) -> bool:
         with self._lock:

@@ -42,10 +42,11 @@ export async function loadAndRenderReport() {
   const reqExpId = state.currentExpId;
   let report;
   try {
-    report = await apiFetch(`/api/experiments/${encodeURIComponent(reqExpId)}/report`);
+    const langParam = state.lang === "de" ? "de" : "en";
+    report = await apiFetch(`/api/experiments/${encodeURIComponent(reqExpId)}/report?lang=${langParam}`);
   } catch (err) {
     if (reqExpId !== state.currentExpId) return;
-    container.innerHTML = `<div class="alert alert-danger">Auswertung konnte nicht geladen werden: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `<div class="alert alert-danger">${escapeHtml(t("rep.loadErr", { msg: err.message }))}</div>`;
     return;
   }
   if (reqExpId !== state.currentExpId) return;
@@ -209,14 +210,19 @@ export async function loadAndRenderReport() {
     analysisBodyHtml = `<p class="muted-text" style="margin:0">${escapeHtml(t("rep.analysisEmpty"))}</p>`;
   }
 
+  const isLiveExp = Boolean(state.currentExp && state.currentExp.mode === "live");
+  const livePrivacyHtml = isLiveExp
+    ? `<div class="analysis-privacy">${icon("lock", 13)} <span>${escapeHtml(t("rep.livePrivacyNotice"))}</span></div>`
+    : "";
   const analysisCardHtml = `
     <div class="surface-block analysis-card mt-3">
       <div class="block-head">
-        <h2>${icon("sparkles", 15)} ${escapeHtml(t("rep.analysisTitle"))}</h2>
+        <h2>${icon("sparkles", 15)} ${escapeHtml(t("rep.analysisTitle"))} <span class="cat-badge cat-ai">${escapeHtml(t("rep.catAi"))}</span></h2>
         <button class="btn btn-secondary btn-sm" type="button" data-run-ai-analysis ${isRunning || isAnalyzing ? "disabled" : ""}>
           ${icon("refresh", 13)} ${escapeHtml(analyzeBtnLabel)}
         </button>
       </div>
+      ${livePrivacyHtml}
       ${analysisBodyHtml}
     </div>
   `;
@@ -225,7 +231,7 @@ export async function loadAndRenderReport() {
   const diagHtml = diagnostics.length
     ? `
       <div class="surface-block mt-3">
-        <h2>${icon("activity", 15)} ${escapeHtml(t("rep.diagnostics"))}</h2>
+        <h2>${icon("activity", 15)} ${escapeHtml(t("rep.diagnostics"))} <span class="cat-badge cat-derived">${escapeHtml(t("rep.catDerived"))}</span></h2>
         <div class="diag-list">
           ${diagnostics
             .map(
@@ -350,7 +356,13 @@ export async function loadAndRenderReport() {
       <div class="kpi-card"><span class="kpi-label">${escapeHtml(t("rep.costPerRound"))}</span><span class="kpi-value mono">${formatCost(k.cost_per_round)}</span></div>
     </div>
 
-    <div class="report-note">${icon("info", 14)} <span>${escapeHtml(report.note || "")}</span> · <strong>${escapeHtml(k.execution_mode_label || "Classic")}</strong></div>
+    ${
+      Number(k.analysis_cost_usd || 0) > 0
+        ? `<div class="report-cost-strip mono">${escapeHtml(t("rep.costBreakdown", { exp: formatCost(k.experiment_cost_usd || 0), ai: formatCost(k.analysis_cost_usd || 0), tot: formatCost(k.total_cost_usd || 0), rem: formatCost(k.remaining_budget_usd || 0) }))}</div>`
+        : ""
+    }
+
+    <div class="report-note">${icon("info", 14)} <span class="cat-badge cat-measured">${escapeHtml(t("rep.catMeasured"))}</span> <span>${escapeHtml(report.note || "")}</span> · <strong>${escapeHtml(k.execution_mode_label || "Classic")}</strong></div>
 
     <div class="report-grid mt-3">
       <div class="surface-block">
@@ -374,7 +386,7 @@ export async function loadAndRenderReport() {
     </div>
 
     <div class="surface-block mt-4">
-      <h2>${escapeHtml(t("rep.metrics"))}</h2>
+      <h2>${escapeHtml(t("rep.metrics"))} <span class="cat-badge cat-measured">${escapeHtml(t("rep.catMeasured"))}</span></h2>
       <div class="table-scroll">
         <table class="stats-table">
           <thead>
@@ -553,7 +565,8 @@ export function bindDocumentEvents({ onJumpToMessage } = {}) {
 
   $("btn-export-report-html").addEventListener("click", () => {
     if (!state.currentExpId) return;
-    triggerDownload(`/api/experiments/${encodeURIComponent(state.currentExpId)}/report?format=html`);
+    const langParam = state.lang === "de" ? "de" : "en";
+    triggerDownload(`/api/experiments/${encodeURIComponent(state.currentExpId)}/report?format=html&lang=${langParam}`);
   });
   $("btn-export-json").addEventListener("click", () => {
     if (!state.currentExpId) return;

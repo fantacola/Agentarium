@@ -453,6 +453,13 @@ class Settings:
     web_research_enabled: bool = False
     web_research_max_requests: int = 12
     auto_ai_analysis: bool = False
+    model_catalog_auto_sync: bool = False
+    allowed_hosts: tuple[str, ...] = ()
+    local_llm_enabled: bool = False
+    local_llm_base_url: str = "http://host.docker.internal:11434/v1"
+    local_llm_api_key: str = ""
+    local_llm_default_model: str = "llama3.2"
+    seed_examples_on_empty_db: bool = False
 
     @property
     def openrouter_key_configured(self) -> bool:
@@ -471,6 +478,10 @@ class Settings:
             "web_research_enabled": self.web_research_enabled,
             "web_research_max_requests": self.web_research_max_requests,
             "auto_ai_analysis": self.auto_ai_analysis,
+            "model_catalog_auto_sync": self.model_catalog_auto_sync,
+            "local_llm_enabled": self.local_llm_enabled,
+            "local_llm_base_url": self.local_llm_base_url,
+            "local_llm_default_model": self.local_llm_default_model,
             "web_research_allowed_domains": sorted(ALLOWED_WEB_DOMAINS),
             "default_model": self.openrouter_default_model,
             "preset_models": PRESET_MODELS,
@@ -509,9 +520,23 @@ def get_settings() -> Settings:
     effort = os.getenv("OPENROUTER_REASONING_EFFORT", "none").strip().lower()
     if effort not in {"none", "low", "medium", "high", "auto"}:
         effort = "none"
+    live_enabled = _parse_bool(os.getenv("OPENROUTER_LIVE_ENABLED"), False)
+    raw_db_path = (os.getenv("DB_PATH") or "").strip()
+    if raw_db_path:
+        db_path = raw_db_path
+    elif os.path.isdir("/data") and os.access("/data", os.W_OK):
+        db_path = "/data/agentenlabor.db"
+    else:
+        db_path = "./data/agentenlabor.db"
+    raw_hosts = os.getenv("ALLOWED_HOSTS", "")
+    allowed_hosts = tuple(
+        h.strip().lower()
+        for h in raw_hosts.split(",")
+        if h.strip()
+    )
     return Settings(
         openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
-        openrouter_live_enabled=_parse_bool(os.getenv("OPENROUTER_LIVE_ENABLED"), False),
+        openrouter_live_enabled=live_enabled,
         openrouter_base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/"),
         openrouter_default_model=os.getenv("OPENROUTER_DEFAULT_MODEL", "deepseek/deepseek-v4.1-flash-1214").strip(),
         openrouter_reasoning_effort=effort,
@@ -520,8 +545,18 @@ def get_settings() -> Settings:
         max_duration_seconds_hard_limit=max(10, int(os.getenv("MAX_DURATION_SECONDS_HARD_LIMIT", "1800"))),
         max_output_tokens_hard_limit=max(100, int(os.getenv("MAX_OUTPUT_TOKENS_HARD_LIMIT", "4500"))),
         demo_turn_delay_seconds=max(0.0, float(os.getenv("DEMO_TURN_DELAY_SECONDS", "1.2"))),
-        db_path=os.getenv("DB_PATH", "/data/agentenlabor.db").strip() or "/data/agentenlabor.db",
+        db_path=db_path,
         web_research_enabled=_parse_bool(os.getenv("WEB_RESEARCH_ENABLED"), False),
         web_research_max_requests=min(30, max(1, int(os.getenv("WEB_RESEARCH_MAX_REQUESTS", "12")))),
-        auto_ai_analysis=_parse_bool(os.getenv("AUTO_AI_ANALYSIS"), True),
+        auto_ai_analysis=_parse_bool(os.getenv("AUTO_AI_ANALYSIS"), False),
+        model_catalog_auto_sync=_parse_bool(os.getenv("MODEL_CATALOG_AUTO_SYNC"), live_enabled),
+        allowed_hosts=allowed_hosts,
+        local_llm_enabled=_parse_bool(os.getenv("LOCAL_LLM_ENABLED"), False),
+        local_llm_base_url=(
+            os.getenv("LOCAL_LLM_BASE_URL", "http://host.docker.internal:11434/v1").strip()
+            or "http://host.docker.internal:11434/v1"
+        ).rstrip("/"),
+        local_llm_api_key=os.getenv("LOCAL_LLM_API_KEY", "").strip(),
+        local_llm_default_model=os.getenv("LOCAL_LLM_DEFAULT_MODEL", "llama3.2").strip() or "llama3.2",
+        seed_examples_on_empty_db=_parse_bool(os.getenv("SEED_EXAMPLES_ON_EMPTY_DB"), True),
     )

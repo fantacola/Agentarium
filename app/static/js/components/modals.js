@@ -143,17 +143,17 @@ export function promptRename(currentTitle) {
   return new Promise((resolve) => {
     const root = openModal(`
       <div class="modal-head">
-        <h3>${icon("edit", 16)} Experiment umbenennen</h3>
-        <button class="icon-btn" data-modal-cancel type="button" aria-label="Abbrechen">${icon("x", 16)}</button>
+        <h3>${icon("edit", 16)} ${escapeHtml(t("mod.renameTitle"))}</h3>
+        <button class="icon-btn" data-modal-cancel type="button" aria-label="${escapeHtml(t("mod.cancel"))}">${icon("x", 16)}</button>
       </div>
       <form id="modal-rename-form">
         <div class="modal-body">
-          <label for="modal-rename-input" class="field-label">Neuer Titel</label>
+          <label for="modal-rename-input" class="field-label">${escapeHtml(t("mod.newTitle"))}</label>
           <input id="modal-rename-input" class="input" type="text" maxlength="200" value="${escapeHtml(currentTitle)}" required />
         </div>
         <div class="modal-foot">
-          <button class="btn btn-secondary" data-modal-cancel type="button">Abbrechen</button>
-          <button class="btn btn-primary" type="submit">Speichern</button>
+          <button class="btn btn-secondary" data-modal-cancel type="button">${escapeHtml(t("mod.cancel"))}</button>
+          <button class="btn btn-primary" type="submit">${escapeHtml(t("mod.save"))}</button>
         </div>
       </form>
     `);
@@ -184,10 +184,10 @@ export async function openContextModal(expId, snapshotId) {
   if (!expId || !snapshotId) return;
   const loadingRoot = openModal(`
     <div class="modal-head">
-      <h3>${icon("eye", 16)} Kontext wird geladen…</h3>
-      <button class="icon-btn" data-modal-cancel type="button" aria-label="Schließen">${icon("x", 16)}</button>
+      <h3>${icon("eye", 16)} ${escapeHtml(t("mod.ctxLoading"))}</h3>
+      <button class="icon-btn" data-modal-cancel type="button" aria-label="${escapeHtml(t("mod.close"))}">${icon("x", 16)}</button>
     </div>
-    <div class="modal-body"><p class="muted-text">Lade gespeicherten Eingabe-Kontext…</p></div>
+    <div class="modal-body"><p class="muted-text">${escapeHtml(t("mod.ctxLoadingBody"))}</p></div>
   `);
   if (loadingRoot) {
     loadingRoot.querySelectorAll("[data-modal-cancel]").forEach((btn) => btn.addEventListener("click", closeModal));
@@ -198,7 +198,7 @@ export async function openContextModal(expId, snapshotId) {
     data = await apiFetch(`/api/experiments/${encodeURIComponent(expId)}/memory/${encodeURIComponent(snapshotId)}`);
   } catch (err) {
     closeModal();
-    showToast(`Kontext konnte nicht geladen werden: ${err.message}`, "danger");
+    showToast(t("mod.ctxLoadErr", { msg: err.message }), "danger");
     return;
   }
 
@@ -218,10 +218,10 @@ export async function openContextModal(expId, snapshotId) {
     ? peers
         .map(
           (p) =>
-            `<div class="ctx-peer-row"><span class="mono"><strong>${escapeHtml(p.name)}</strong></span><span>${escapeHtml(p.status_note || p.status || "—")}</span><span class="mono muted-text">${Number(p.turns_completed || 0)} Züge</span></div>`
+            `<div class="ctx-peer-row"><span class="mono"><strong>${escapeHtml(p.name)}</strong></span><span>${escapeHtml(p.status_note || p.status || "—")}</span><span class="mono muted-text">${escapeHtml(t("mod.ctxTurns", { n: Number(p.turns_completed || 0) }))}</span></div>`
         )
         .join("")
-    : `<p class="muted-text">Keine weiteren Agenten.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("mod.ctxNoPeers"))}</p>`;
 
   const msgsHtml = visMsgs.length
     ? visMsgs
@@ -229,14 +229,14 @@ export async function openContextModal(expId, snapshotId) {
           const isPriv = m.kind === "direct" || (m.kind === "human" && m.recipient);
           const tag =
             m.kind === "direct"
-              ? `Privat: ${m.sender} → ${m.recipient}`
+              ? t("ins.kindDirect", { r: m.recipient })
               : m.kind === "human"
               ? m.recipient
-                ? `Geheim: Mensch → ${m.recipient}`
-                : "Mensch → Alle"
+                ? t("ins.kindHumanPriv", { r: m.recipient })
+                : t("ins.kindHumanAll")
               : m.kind === "system"
               ? "System"
-              : `Brett · ${m.sender}`;
+              : `${t("ins.board")} · ${m.sender}`;
           return `
             <div class="ctx-msg-item ${isPriv ? "ctx-msg-priv" : ""}">
               <div class="ctx-msg-head"><span class="mono">R${m.round_num}</span> · <strong>${escapeHtml(tag)}</strong></div>
@@ -245,10 +245,10 @@ export async function openContextModal(expId, snapshotId) {
           `;
         })
         .join("")
-    : `<p class="muted-text">Keine vorherigen Nachrichten sichtbar.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("mod.ctxNoMsgs"))}</p>`;
 
   const docsHtml = docs.length
-    ? `<table class="stats-table"><thead><tr><th>Abschnitt</th><th>Version</th><th>Autor</th><th class="num">Wörter</th></tr></thead><tbody>` +
+    ? `<table class="stats-table"><thead><tr><th>${escapeHtml(t("mod.ctxColSec"))}</th><th>${escapeHtml(t("mod.ctxColVer"))}</th><th>${escapeHtml(t("mod.ctxColAuthor"))}</th><th class="num">${escapeHtml(t("mod.ctxColWords"))}</th></tr></thead><tbody>` +
       docs
         .map(
           (d) =>
@@ -256,7 +256,7 @@ export async function openContextModal(expId, snapshotId) {
         )
         .join("") +
       `</tbody></table>`
-    : `<p class="muted-text">Das Gemeinsame Dokument war zu diesem Zeitpunkt leer.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("mod.ctxDocsEmpty"))}</p>`;
 
   const root = openModal(`
     <div class="modal-head">

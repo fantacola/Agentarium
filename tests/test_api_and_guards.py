@@ -16,7 +16,6 @@ from app.config import Settings
 from app.db import Database
 from app.main import create_app
 from app.orchestrator import (
-    ParallelRoundStrategy,
     RunContext,
     BudgetGuard,
     EventBus,
@@ -69,6 +68,21 @@ class _MockOpenRouterHandler(BaseHTTPRequestHandler):
                         "limit_remaining": 1.55,
                         "limit_reset": None,
                     }
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if self.path.endswith("/models"):
+            payload = json.dumps(
+                {
+                    "data": [
+                        {"id": "llama3.2"},
+                        {"id": "qwen2.5:7b"},
+                    ]
                 }
             ).encode("utf-8")
             self.send_response(200)
@@ -845,11 +859,11 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(s2["section_key"], "2-new")
         formatted = _format_document_for_prompt(db.get_document_sections(eid), max_chars=900)
-        self.assertIn("INHALTSVERZEICHNIS", formatted)
+        self.assertIn("TABLE OF CONTENTS", formatted)
         self.assertIn('key="1-old"', formatted)
         self.assertIn('key="2-new"', formatted)
         self.assertIn("NEUESTER_VOLLTEXT_MARKER", formatted)
-        self.assertIn("älterer Abschnitt", formatted)
+        self.assertIn("truncated — older section", formatted)
 
         deleted = db.delete_document_section(eid, "1-old")
         self.assertIsNotNone(deleted)
@@ -1008,7 +1022,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(created.status_code, 201)
             exp_id = created.json()["experiment"]["id"]
             full = await _wait_for_terminal(lambda eid: _get_json(client, f"/api/experiments/{eid}"), exp_id)
-            self.assertEqual(full["experiment"]["model"], "Mix (2 Modelle)")
+            self.assertEqual(full["experiment"]["model"], "Mix (2 models)")
             self.assertEqual(MOCK_STATE.count(), 2)
             self.assertEqual(MOCK_STATE.requests[0]["model"], "deepseek/deepseek-v4.1-flash-1214")
             self.assertEqual(MOCK_STATE.requests[1]["model"], "anthropic/claude-haiku-5.5")
@@ -1157,17 +1171,6 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
         recovered = db.get_experiment(eid)
         self.assertEqual(recovered["status"], "stopped")
         self.assertEqual(recovered["stop_reason"], "server_restarted")
-
-        ctx = RunContext(
-            experiment_id=eid,
-            db=db,
-            event_bus=EventBus(),
-            provider=DemoProvider(0.0),
-            guard=BudgetGuard(recovered, asyncio.Event(), time.monotonic()),
-            stop_event=asyncio.Event(),
-        )
-        with self.assertRaises(NotImplementedError):
-            await ParallelRoundStrategy().run(ctx)
 
     async def test_sandbox_engine_isolation_and_tools(self) -> None:
         from app.sandbox import execute_pseudo_tool, init_sandbox_state
@@ -1433,7 +1436,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("BROADCAST-ABC", captured[agent_name])
 
         self.assertIn("GEHEIMCODE-XYZ", captured["Agent-2"])
-        self.assertIn("GEHEIME DIREKTNACHRICHT", captured["Agent-2"])
+        self.assertIn("SECRET DIRECT MESSAGE", captured["Agent-2"])
         self.assertNotIn("GEHEIMCODE-XYZ", captured["Agent-1"])
         self.assertNotIn("GEHEIMCODE-XYZ", captured["Agent-3"])
 
@@ -2158,7 +2161,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                     any(m.get("kind") == "board" and m.get("sender") == "Agent-1" for m in ctx_a2.get("visible_messages", []))
                 )
                 # Verify simultaneous publication notice exists and board messages were published
-                self.assertTrue(any("Simultan" in m["content"] and "veröffentlicht" in m["content"] for m in s_full["messages"]))
+                self.assertTrue(any("Simultaneous" in m["content"] and "published" in m["content"] for m in s_full["messages"]))
                 self.assertGreaterEqual(sum(1 for m in s_full["messages"] if m["kind"] == "board"), 2)
 
                 # 4) Manual mode pauses after turn 1 and supports choosing Agent-3 next
@@ -2233,14 +2236,18 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(len(rep["summary_bullets"]) >= 3)
                 self.assertTrue(len(rep["timeline"]) >= 2)
                 self.assertEqual(len(rep["agent_metrics"]), 3)
-                self.assertIn("Deterministische", rep["note"])
+                self.assertIn("Deterministic", rep["note"])
 
                 html_res = await client.get(f"/api/experiments/{exp_id}/report?format=html")
                 self.assertEqual(html_res.status_code, 200)
                 self.assertIn("text/html", html_res.headers.get("content-type", ""))
                 self.assertIn("&lt;Script&gt;", html_res.text)
                 self.assertNotIn("<Script>", html_res.text)
-                self.assertIn("Agenten-Metriken", html_res.text)
+                self.assertIn("Agent Metrics", html_res.text)
+
+                # Explicit ?lang=de still returns German
+                rep_de = await _get_json(client, f"/api/experiments/{exp_id}/report?lang=de")
+                self.assertIn("Deterministische", rep_de["note"])
 
     async def test_dm_inbox_in_prompt_diagnostics_and_auto_deep_analysis(self) -> None:
         from app.orchestration.context import build_agent_messages
@@ -2264,7 +2271,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             round_num=2,
             document_sections=[],
         )[1]["content"]
-        self.assertIn("DEINE EMPFANGENEN DIREKTNACHRICHTEN", p_a2)
+        self.assertIn("YOUR RECEIVED DIRECT MESSAGES", p_a2)
         self.assertIn("SECRET_FOR_A2", p_a2)
         self.assertNotIn("BRIEF_FOR_A3", p_a2)
 
@@ -2276,7 +2283,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             round_num=2,
             document_sections=[],
         )[1]["content"]
-        self.assertIn("(Keine empfangenen Direktnachrichten.)", p_a1)
+        self.assertIn("(No received direct messages.)", p_a1)
 
         # 2) Demo run auto-generates heuristic deep analysis & diagnostics catch unanswered DMs
         app = create_app(self._settings(demo_delay=0.0))
@@ -2356,12 +2363,377 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), lid)
                 # 2 agent calls + 1 evaluator call = 3 total OpenRouter calls
                 self.assertEqual(MOCK_STATE.count(), 3)
+                lfull = await _get_json(client, f"/api/experiments/{lid}")
+                eval_calls = [c for c in lfull["model_calls"] if c["agent_name"] == "Evaluator"]
+                self.assertEqual(len(eval_calls), 1)
+                self.assertAlmostEqual(lfull["experiment"]["total_cost_usd"], 0.015, places=6)
                 lrep = await _get_json(client, f"/api/experiments/{lid}/report")
+                self.assertAlmostEqual(lrep["kpis"]["experiment_cost_usd"], 0.01, places=6)
+                self.assertAlmostEqual(lrep["kpis"]["analysis_cost_usd"], 0.005, places=6)
                 self.assertIsNotNone(lrep["ai_analysis"])
                 self.assertEqual(lrep["ai_analysis"]["source"], "llm")
                 self.assertEqual(lrep["ai_analysis"]["goal_status"], "partial")
                 self.assertIn("Mock LLM evaluator verdict", lrep["ai_analysis"]["goal_verdict"])
                 self.assertEqual(lrep["ai_analysis"]["root_cause"]["primary"], "prompt")
+
+    async def test_block_a_stability_security_and_method_fixes(self) -> None:
+        from app.config import get_settings
+        from app.orchestration.context import build_agent_messages
+        from app.orchestrator import ExperimentManager
+        from app.providers.base import ProviderError
+        from unittest.mock import patch
+
+        # 1) Offline default: model_catalog_auto_sync is False when OPENROUTER_LIVE_ENABLED=false
+        with patch.dict(os.environ, {"OPENROUTER_LIVE_ENABLED": "false", "MODEL_CATALOG_AUTO_SYNC": "", "AUTO_AI_ANALYSIS": ""}, clear=False):
+            s_off = get_settings()
+            self.assertFalse(s_off.model_catalog_auto_sync)
+            self.assertFalse(s_off.auto_ai_analysis)
+
+        # 2) neutral_prompt removes the cooperation instruction from system prompt
+        exp_n = {"title": "Neutral", "prompt": "Observe freely.", "execution_mode": "sequential", "neutral_prompt": True}
+        ags_n = [
+            {"name": "Agent-1", "status": "waiting", "status_note": "", "turns_completed": 0, "working_notes": ""},
+            {"name": "Agent-2", "status": "waiting", "status_note": "", "turns_completed": 0, "working_notes": ""},
+        ]
+        sys_neutral = build_agent_messages(experiment=exp_n, agent=ags_n[0], all_agents=ags_n, visible_messages=[], round_num=1)[0]["content"]
+        self.assertNotIn("build solutions together", sys_neutral)
+        self.assertIn("equally valid", sys_neutral)
+
+        # 3) Simultaneous mode flushes buffered earlier turns on ProviderError and keeps next_agent_index on failed agent
+        class _FailOnSecondProvider(ModelProvider):
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def generate(self, messages, model, max_output_tokens, timeout_seconds, context):
+                self.calls += 1
+                if self.calls == 2:
+                    raise ProviderError("Simulated HTTP 429 on Agent-2")
+                return ProviderResult(
+                    content=json.dumps({
+                        "board_message": "Saved turn from Agent-1",
+                        "direct_messages": [],
+                        "document_updates": [],
+                        "working_notes": "n1",
+                        "status_note": "ok",
+                        "wants_to_continue": True,
+                    }),
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                    total_tokens=20,
+                    reported_cost_usd=0.0,
+                    model="sim-fail",
+                    provider_name="demo",
+                    latency_ms=1,
+                )
+
+        db = Database(self.db_path)
+        mgr = ExperimentManager(db=db, settings=self._settings(demo_delay=0.0), provider_override=_FailOnSecondProvider())
+        started = await mgr.start_experiment(
+            title="Sim Error Flush",
+            prompt="Ensure buffered turns flush on error.",
+            mode="demo",
+            model="sim-fail",
+            agent_count=3,
+            execution_mode="simultaneous",
+            max_calls=6,
+            max_duration_seconds=30,
+            max_output_tokens=600,
+            max_cost_usd=1.0,
+        )
+        sid = started["experiment"]["id"]
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            cur = db.get_experiment(sid)
+            if cur and cur["status"] in {"completed", "stopped", "error"}:
+                break
+            await asyncio.sleep(0.05)
+        full_sim = db.get_experiment_full(sid)
+        self.assertEqual(full_sim["experiment"]["status"], "error")
+        self.assertEqual(full_sim["experiment"]["stop_reason"], "provider_error")
+        self.assertEqual(full_sim["experiment"]["next_agent_index"], 1)
+        board_msgs = [m for m in full_sim["messages"] if m["kind"] == "board"]
+        self.assertEqual(len(board_msgs), 1)
+        self.assertIn("Saved turn from Agent-1", board_msgs[0]["content"])
+
+        # 4) next_forced_agent reorders remaining round queue without duplicating or skipping any agent
+        app = create_app(self._settings(demo_delay=0.0))
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                c_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Reorder Queue Test",
+                        "prompt": "Check manual reordering.",
+                        "mode": "demo",
+                        "execution_mode": "manual",
+                        "agent_count": 3,
+                        "max_calls": 6,
+                        "max_duration_seconds": 60,
+                        "max_output_tokens": 800,
+                        "max_cost_usd": 1.0,
+                        "start_paused": True,
+                        "neutral_prompt": True,
+                    },
+                )
+                self.assertEqual(c_res.status_code, 201, c_res.text)
+                qid = c_res.json()["experiment"]["id"]
+                self.assertTrue(c_res.json()["experiment"]["neutral_prompt"])
+
+                for pick in ("Agent-3", None, None):
+                    body = {"mode": "turn", **({"agent_name": pick} if pick else {})}
+                    prev_calls = (await _get_json(client, f"/api/experiments/{qid}"))["experiment"]["calls_made"]
+                    sr = await client.post(f"/api/experiments/{qid}/step", json=body)
+                    self.assertEqual(sr.status_code, 200, sr.text)
+                    for _ in range(50):
+                        qf = await _get_json(client, f"/api/experiments/{qid}")
+                        if qf["experiment"]["is_paused"] and qf["experiment"]["calls_made"] >= prev_calls + 1:
+                            break
+                        await asyncio.sleep(0.05)
+
+                r1_order = [c["agent_name"] for c in qf["model_calls"] if c["round_num"] == 1]
+                self.assertEqual(r1_order, ["Agent-3", "Agent-1", "Agent-2"])
+                await client.post(f"/api/experiments/{qid}/stop")
+
+                # 5) Security middleware: Host, Origin, Sec-Fetch-Site, Content-Type
+                bad_host = await client.get("/api/health", headers={"Host": "evil.example"})
+                self.assertEqual(bad_host.status_code, 403)
+                bad_origin = await client.post(
+                    "/api/experiments",
+                    headers={"Origin": "https://evil.example", "Content-Type": "application/json"},
+                    content="{}",
+                )
+                self.assertEqual(bad_origin.status_code, 403)
+                bad_sfs = await client.post(
+                    "/api/experiments",
+                    headers={"Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"},
+                    content="{}",
+                )
+                self.assertEqual(bad_sfs.status_code, 403)
+                bad_ct = await client.post(
+                    "/api/experiments",
+                    headers={"Content-Type": "text/plain"},
+                    content='{"title":"x"}',
+                )
+                self.assertEqual(bad_ct.status_code, 415)
+
+                # 6) Structured event_type recognized even with non-German content
+                app.state.db.add_message(
+                    experiment_id=qid,
+                    round_num=1,
+                    sender="System",
+                    recipient="Agent-1",
+                    kind="system",
+                    content="English doc event text",
+                    event_type="doc_update",
+                )
+                app.state.db.add_message(
+                    experiment_id=qid,
+                    round_num=1,
+                    sender="System",
+                    recipient="Agent-2",
+                    kind="system",
+                    content="Agent-2 passed turn",
+                    event_type="pass_turn",
+                )
+                rep_q = await _get_json(client, f"/api/experiments/{qid}/report")
+                self.assertGreaterEqual(rep_q["kpis"]["doc_updates"], 1)
+                self.assertGreaterEqual(rep_q["kpis"]["pass_turns"], 1)
+                net_q = await _get_json(client, f"/api/experiments/{qid}/network")
+                self.assertGreaterEqual(net_q["summary"]["doc_updates"], 1)
+
+        # 7) Evaluator respects max_cost_usd on manual re-analysis (no extra OpenRouter call when budget exhausted)
+        MOCK_STATE.reset()
+        MOCK_STATE.cost_per_call = 0.05
+        app_cap = create_app(self._settings(live_enabled=True, api_key="sk-or-v1-test", auto_ai_analysis=False))
+        async with app_cap.router.lifespan_context(app_cap):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_cap), base_url="http://test") as client:
+                cc = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Eval Cap Test",
+                        "prompt": "Exhaust budget in 1 call.",
+                        "mode": "live",
+                        "model": "deepseek/deepseek-v4.1-flash-1214",
+                        "agent_count": 2,
+                        "max_calls": 2,
+                        "max_duration_seconds": 30,
+                        "max_output_tokens": 400,
+                        "max_cost_usd": 0.04,
+                        "acknowledge_live_cost_limit": True,
+                    },
+                )
+                cid = cc.json()["experiment"]["id"]
+                await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), cid)
+                self.assertEqual(MOCK_STATE.count(), 1)
+                re_cap = await client.post(
+                    f"/api/experiments/{cid}/report/ai-analysis",
+                    json={"language": "en", "force": True},
+                )
+                self.assertEqual(re_cap.status_code, 200)
+                self.assertEqual(re_cap.json()["ai_analysis"]["source"], "heuristic")
+                self.assertEqual(MOCK_STATE.count(), 1)
+
+    async def test_block_b_local_mode_import_and_showcase_seeding(self) -> None:
+        import sqlite3
+        from pathlib import Path
+
+        # 1) Legacy DB without 'local' in CHECK constraint migrates cleanly & preserves rows
+        legacy_db_path = os.path.join(self.tmpdir.name, "legacy.db")
+        conn = sqlite3.connect(legacy_db_path)
+        conn.executescript(
+            """
+            CREATE TABLE experiments (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                mode TEXT NOT NULL CHECK(mode IN ('demo', 'live')),
+                provider TEXT NOT NULL CHECK(provider IN ('demo', 'openrouter')),
+                model TEXT NOT NULL,
+                agent_count INTEGER NOT NULL,
+                execution_mode TEXT NOT NULL DEFAULT 'sequential',
+                status TEXT NOT NULL CHECK(status IN ('idle', 'running', 'completed', 'stopped', 'error')),
+                stop_reason TEXT,
+                error_message TEXT,
+                max_calls INTEGER NOT NULL,
+                max_duration_seconds INTEGER NOT NULL,
+                max_output_tokens INTEGER NOT NULL,
+                max_cost_usd REAL NOT NULL,
+                calls_made INTEGER NOT NULL DEFAULT 0,
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                total_cost_usd REAL NOT NULL DEFAULT 0.0,
+                cost_missing INTEGER NOT NULL DEFAULT 0,
+                current_round INTEGER NOT NULL DEFAULT 0,
+                active_agent TEXT,
+                created_at TEXT NOT NULL,
+                started_at TEXT,
+                ended_at TEXT
+            );
+            INSERT INTO experiments (
+                id, title, prompt, mode, provider, model, agent_count, status,
+                max_calls, max_duration_seconds, max_output_tokens, max_cost_usd, created_at
+            ) VALUES (
+                'old-1', 'Legacy Run', 'Keep me safe.', 'demo', 'demo', 'demo', 2, 'completed',
+                4, 60, 500, 1.0, '2026-12-01T00:00:00+00:00'
+            );
+            """
+        )
+        conn.commit()
+        conn.close()
+        migrated_db = Database(legacy_db_path)
+        self.assertIsNotNone(migrated_db.get_experiment("old-1"))
+        local_created = migrated_db.create_experiment(
+            title="Local After Migration",
+            prompt="Run locally on Ollama.",
+            mode="local",
+            provider="local",
+            model="llama3.2",
+            agent_count=2,
+            max_calls=4,
+            max_duration_seconds=60,
+            max_output_tokens=500,
+            max_cost_usd=1.0,
+        )
+        self.assertEqual(local_created["experiment"]["mode"], "local")
+
+        # 2) Auto-seeding 3 showcase runs on empty DB (and idempotent on non-empty DB)
+        seed_db_path = os.path.join(self.tmpdir.name, "seed.db")
+        seed_settings = Settings(
+            openrouter_api_key="",
+            openrouter_live_enabled=False,
+            openrouter_base_url=self.mock_base_url,
+            openrouter_default_model="deepseek/deepseek-v4.1-flash-1214",
+            openrouter_reasoning_effort="none",
+            max_cost_usd_hard_limit=2.00,
+            max_calls_hard_limit=40,
+            max_duration_seconds_hard_limit=1800,
+            max_output_tokens_hard_limit=1500,
+            demo_turn_delay_seconds=0.0,
+            db_path=seed_db_path,
+            local_llm_enabled=True,
+            local_llm_base_url=self.mock_base_url,
+            local_llm_default_model="llama3.2",
+            seed_examples_on_empty_db=True,
+        )
+        app_seed = create_app(seed_settings)
+        async with app_seed.router.lifespan_context(app_seed):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_seed), base_url="http://test") as client:
+                exps = (await _get_json(client, "/api/experiments"))["experiments"]
+                self.assertEqual(len(exps), 3)
+                echo_exp = next(e for e in exps if "ECHO-7" in e["title"])
+                echo_rep = await _get_json(client, f"/api/experiments/{echo_exp['id']}/report")
+                self.assertEqual(echo_rep["ai_analysis"]["goal_status"], "achieved")
+                self.assertTrue(len(echo_rep["goal"]["briefings"]) == 4)
+
+                # Local models discovery
+                lm = await _get_json(client, "/api/local-models")
+                self.assertTrue(lm["enabled"])
+                self.assertTrue(lm["available"])
+                self.assertIn("llama3.2", lm["models"])
+
+                # Run local OpenAI-compatible experiment with omitted usage.cost -> $0.00, no missing_cost error
+                MOCK_STATE.reset()
+                MOCK_STATE.omit_cost = True
+                l_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "Local Ollama Run",
+                        "prompt": "Collaborate using a local model.",
+                        "mode": "local",
+                        "model": "llama3.2",
+                        "agent_count": 2,
+                        "max_calls": 2,
+                        "max_duration_seconds": 30,
+                        "max_output_tokens": 400,
+                        "max_cost_usd": 1.0,
+                    },
+                )
+                self.assertEqual(l_res.status_code, 201, l_res.text)
+                lid = l_res.json()["experiment"]["id"]
+                l_done = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), lid)
+                self.assertEqual(l_done["experiment"]["status"], "completed")
+                self.assertEqual(l_done["experiment"]["provider"], "local")
+                self.assertFalse(l_done["experiment"]["cost_missing"])
+                self.assertEqual(l_done["experiment"]["total_cost_usd"], 0.0)
+
+                # JSON import remaps evidence_ids cleanly
+                sample_json = json.loads(
+                    (Path(__file__).resolve().parent.parent / "app" / "examples" / "02_the_rumor_fact_check.json").read_text(encoding="utf-8")
+                )
+                imp_res = await client.post("/api/experiments/import", json=sample_json)
+                self.assertEqual(imp_res.status_code, 201, imp_res.text)
+                imp_full = imp_res.json()
+                self.assertNotEqual(imp_full["experiment"]["id"], sample_json["experiment"]["id"])
+                imp_msg_ids = {int(m["id"]) for m in imp_full["messages"]}
+                ev_ids = [
+                    eid
+                    for item in imp_full["experiment"]["ai_report"]["what_worked"]
+                    for eid in item.get("evidence_ids", [])
+                ]
+                self.assertTrue(len(ev_ids) > 0)
+                self.assertTrue(all(eid in imp_msg_ids for eid in ev_ids))
+
+                # English demo produces English output (no German leakage)
+                d_res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": "English Demo Check",
+                        "prompt": "Discuss together how to organize a shared research document.",
+                        "mode": "demo",
+                        "agent_count": 2,
+                        "max_calls": 2,
+                        "max_duration_seconds": 30,
+                        "max_output_tokens": 600,
+                        "max_cost_usd": 1.0,
+                    },
+                )
+                d_id = d_res.json()["experiment"]["id"]
+                d_done = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), d_id)
+                board_txt = " ".join(m["content"] for m in d_done["messages"] if m["kind"] == "board")
+                self.assertIn("Offline Demo", board_txt)
+                self.assertNotIn("geskriptete Demo-Antwort", board_txt)
 
 
 async def _get_json(client: httpx.AsyncClient, url: str) -> dict[str, Any]:

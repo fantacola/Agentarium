@@ -76,7 +76,7 @@ export function renderOverview() {
           <div class="exp-card-top">
             <div class="exp-card-title-wrap">
               <span class="status-badge status-${escapeHtml(statusClass)}">${escapeHtml(statusLabel)}</span>
-              <span class="tag ${exp.mode === "live" ? "tag-live" : "tag-demo"}">${exp.mode === "live" ? "LIVE" : "DEMO"}</span>
+              <span class="tag ${exp.mode === "live" ? "tag-live" : exp.mode === "local" ? "tag-subtle" : "tag-demo"}">${exp.mode === "live" ? "LIVE" : exp.mode === "local" ? "LOCAL" : "DEMO"}</span>
               ${sandboxTag}
             </div>
             <div class="exp-card-actions">
@@ -123,6 +123,33 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
   const newBtn = $("btn-overview-new");
   if (newBtn) newBtn.addEventListener("click", () => onNewExperiment?.());
 
+  const importBtn = $("btn-overview-import");
+  const importInput = $("import-json-input");
+  if (importBtn && importInput) {
+    importBtn.addEventListener("click", () => importInput.click());
+    importInput.addEventListener("change", async () => {
+      const file = importInput.files && importInput.files[0];
+      importInput.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        const imported = await apiFetch("/api/experiments/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+        showToast(t("ov.importedToast"), "success");
+        await onRefreshHistory();
+        if (imported && imported.experiment && onOpenExperiment) {
+          onOpenExperiment(imported.experiment.id);
+        }
+      } catch (err) {
+        showToast(t("ov.importFailed", { msg: err.message }), "danger");
+      }
+    });
+  }
+
   const listEl = $("overview-list");
   if (!listEl) return;
 
@@ -158,7 +185,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ is_archived: !exp.is_archived }),
         });
-        showToast(exp.is_archived ? "Aus Archiv wiederhergestellt." : "Experiment archiviert.", "success");
+        showToast(exp.is_archived ? t("ov.restoredToast") : t("ov.archivedToast"), "success");
         await onRefreshHistory();
       } catch (err) {
         showToast(`Fehler: ${err.message}`, "danger");
@@ -185,7 +212,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
           const activeTitleEl = $("active-title");
           if (activeTitleEl) activeTitleEl.textContent = newTitle;
         }
-        showToast("Titel aktualisiert.", "success");
+        showToast(t("ov.renamedToast"), "success");
         await onRefreshHistory();
       } catch (err) {
         showToast(`Umbenennen fehlgeschlagen: ${err.message}`, "danger");
@@ -210,7 +237,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
       const id = delBtn.dataset.deleteId;
       try {
         await apiFetch(`/api/experiments/${encodeURIComponent(id)}`, { method: "DELETE" });
-        showToast("Experiment gelöscht.", "info");
+        showToast(t("ov.deletedToast"), "info");
         await onRefreshHistory(id);
       } catch (err) {
         showToast(`Löschen fehlgeschlagen: ${err.message}`, "danger");

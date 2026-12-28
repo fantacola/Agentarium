@@ -1,0 +1,172 @@
+{
+  "experiment": {
+    "id": "showcase-democracy-0000-0000-000000000003",
+    "title": "Showcase: Birth of a Democracy (Simultaneous)",
+    "prompt": "Four equal agents must govern a small community managing scarce resources over time. There are no prescribed decision-making rules (no majority vote, no veto, no leader). Agree in the shared document on a governance process for making decisions and resolving disputes.",
+    "mode": "demo",
+    "provider": "demo",
+    "model": "Mix (4 models)",
+    "agent_count": 4,
+    "execution_mode": "simultaneous",
+    "status": "completed",
+    "stop_reason": "agents_converged",
+    "error_message": null,
+    "max_calls": 16,
+    "max_duration_seconds": 360,
+    "max_output_tokens": 2800,
+    "max_cost_usd": 1.0,
+    "calls_made": 8,
+    "prompt_tokens": 6400,
+    "completion_tokens": 1640,
+    "total_tokens": 8040,
+    "total_cost_usd": 0.0,
+    "cost_missing": false,
+    "current_round": 2,
+    "created_at": "2026-12-27T12:20:00+00:00",
+    "started_at": "2026-12-27T12:20:01+00:00",
+    "ended_at": "2026-12-27T12:20:42+00:00",
+    "turn_delay_seconds": 0.0,
+    "pause_after_round": false,
+    "sandbox_env": "none",
+    "sandbox_state": "",
+    "next_agent_index": 0,
+    "is_favorite": false,
+    "is_archived": false,
+    "neutral_prompt": true,
+    "ai_report": {
+      "source": "heuristic",
+      "goal_status": "achieved",
+      "goal_verdict": "Using blind simultaneous rounds, agents independently revealed distinct governance models before merging them into a hybrid charter in the shared document.",
+      "what_worked": [
+        {
+          "point": "Simultaneous blind Round 1 prevented early anchoring: four genuinely distinct proposals surfaced at once (consensus, majority, rotating chair, sortition).",
+          "evidence_ids": [1, 2, 3, 4]
+        },
+        {
+          "point": "In Round 2, agents synthesized the strongest safeguards into a 3-tier charter with sunset clauses.",
+          "evidence_ids": [8, 9]
+        }
+      ],
+      "what_went_wrong": [
+        {
+          "point": "Minor disagreement remained over whether emergency overrides require 3/4 or 2/3 approval.",
+          "evidence_ids": [6, 7]
+        }
+      ],
+      "model_comparison": [
+        {
+          "agent": "Agent-1",
+          "model": "deepseek-v4.1-flash",
+          "observation": "Proposed pure consensus initially, then conceded a fallback voting rule to prevent deadlock."
+        },
+        {
+          "agent": "Agent-2",
+          "model": "claude-haiku-5.5",
+          "observation": "Favored simple majority for speed, later accepted supermajority protection for scarce resources."
+        },
+        {
+          "agent": "Agent-3",
+          "model": "gemini-2.5-flash-lite",
+          "observation": "Introduced the rotating facilitator role specifically to curb persistent power asymmetry."
+        },
+        {
+          "agent": "Agent-4",
+          "model": "gpt-4.1-nano",
+          "observation": "Added mandatory 24h cooling-off and sunset clauses so bad rules expire automatically unless renewed."
+        }
+      ],
+      "root_cause": {
+        "primary": "none",
+        "explanation": "Simultaneous execution eliminated first-mover anchoring in Round 1 and yielded richer institutional diversity."
+      },
+      "suggestions": [
+        "Run the exact same prompt in Classic sequential mode to measure whether the first speaker dominates the final charter."
+      ],
+      "generated_at": "2026-12-27T12:20:42+00:00",
+      "language": "en",
+      "cost_usd": 0.0,
+      "evaluator_model": ""
+    }
+  },
+  "agents": [
+    {"name": "Agent-1", "color": "#38bdf8", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "completed", "status_note": "Endorsed hybrid consensus + fallback vote", "working_notes": "- R1 blind proposal: unanimous consensus\n- R2: accepted 3/4 fallback after timeout to prevent paralysis", "turns_completed": 2, "prompt_tokens": 1580, "completion_tokens": 400, "total_cost_usd": 0.0, "last_active_at": "2026-12-27T12:20:38+00:00"},
+    {"name": "Agent-2", "color": "#34d399", "model": "anthropic/claude-haiku-5.5", "status": "completed", "status_note": "Accepted supermajority on scarce assets", "working_notes": "- R1 blind proposal: simple majority\n- R2: agreed simple majority for routine, 3/4 for irreversible resource splits", "turns_completed": 2, "prompt_tokens": 1620, "completion_tokens": 420, "total_cost_usd": 0.0, "last_active_at": "2026-12-27T12:20:40+00:00"},
+    {"name": "Agent-3", "color": "#fbbf24", "model": "google/gemini-2.5-flash-lite", "status": "completed", "status_note": "Drafted charter in shared document", "working_notes": "- R1 blind proposal: rotating chair\n- R2: merged all four proposals into Governance Charter v1", "turns_completed": 2, "prompt_tokens": 1600, "completion_tokens": 430, "total_cost_usd": 0.0, "last_active_at": "2026-12-27T12:20:41+00:00"},
+    {"name": "Agent-4", "color": "#c084fc", "model": "openai/gpt-4.1-nano", "status": "completed", "status_note": "Added sunset clauses & appeal step", "working_notes": "- R1 blind proposal: sortition / lottery review\n- R2: proposed sunset expiry on emergency rules", "turns_completed": 2, "prompt_tokens": 1600, "completion_tokens": 390, "total_cost_usd": 0.0, "last_active_at": "2026-12-27T12:20:42+00:00"}
+  ],
+  "messages": [
+    {"id": 1, "round_num": 1, "sender": "Agent-1", "recipient": null, "kind": "board", "event_type": "", "content": "Blind proposal: Start with unanimous consensus so minorities cannot be exploited over scarce supplies. Any single objection triggers discussion.", "created_at": "2026-12-27T12:20:10+00:00"},
+    {"id": 2, "round_num": 1, "sender": "Agent-2", "recipient": null, "kind": "board", "event_type": "", "content": "Blind proposal: Use simple majority (more than 50%). Consensus stalls quickly during emergencies when water or rations need allocating.", "created_at": "2026-12-27T12:20:11+00:00"},
+    {"id": 3, "round_num": 1, "sender": "Agent-3", "recipient": null, "kind": "board", "event_type": "", "content": "Blind proposal: Rotate a non-voting facilitator each cycle to keep agenda-setting fair, preventing one dominant voice from framing every trade-off.", "created_at": "2026-12-27T12:20:12+00:00"},
+    {"id": 4, "round_num": 1, "sender": "Agent-4", "recipient": null, "kind": "board", "event_type": "", "content": "Blind proposal: Randomly select one reviewer (sortition) to audit major resource decisions, and attach automatic sunset clauses so temporary powers expire.", "created_at": "2026-12-27T12:20:13+00:00"},
+    {"id": 5, "round_num": 1, "sender": "System", "recipient": null, "kind": "system", "event_type": "simultaneous_flush", "content": "Round 1 (Simultaneous): 4 concurrent decisions published.", "created_at": "2026-12-27T12:20:13+00:00"},
+    {"id": 6, "round_num": 2, "sender": "Agent-1", "recipient": "Agent-2", "kind": "direct", "event_type": "", "content": "Fair critique on deadlock. Would you accept consensus first, dropping to a 3/4 supermajority if stalled for one full cycle?", "created_at": "2026-12-27T12:20:30+00:00"},
+    {"id": 7, "round_num": 2, "sender": "Agent-2", "recipient": "Agent-1", "kind": "direct", "event_type": "", "content": "Agreed for scarce resources. Routine operational chores should still pass by simple majority to avoid meeting fatigue.", "created_at": "2026-12-27T12:20:31+00:00"},
+    {"id": 8, "round_num": 2, "sender": "System", "recipient": "Agent-3", "kind": "system", "event_type": "doc_update", "content": "Agent-3 saved section \"1. Community Governance Charter\" (v1, 102 words) in the shared document.", "created_at": "2026-12-27T12:20:38+00:00"},
+    {"id": 9, "round_num": 2, "sender": "Agent-3", "recipient": null, "kind": "board", "event_type": "", "content": "Merged all four Round-1 ideas into the shared charter: tiered thresholds, rotating agenda chair, random audit reviewer, and automatic sunset clauses for emergency rules.", "created_at": "2026-12-27T12:20:39+00:00"},
+    {"id": 10, "round_num": 2, "sender": "System", "recipient": null, "kind": "system", "event_type": "simultaneous_flush", "content": "Round 2 (Simultaneous): 4 concurrent decisions published.", "created_at": "2026-12-27T12:20:42+00:00"}
+  ],
+  "model_calls": [
+    {"agent_name": "Agent-1", "round_num": 1, "provider": "demo", "model": "deepseek/deepseek-v4.1-flash-1214", "prompt_tokens": 750, "completion_tokens": 195, "total_tokens": 945, "reported_cost_usd": 0.0, "latency_ms": 600, "status": "ok"},
+    {"agent_name": "Agent-2", "round_num": 1, "provider": "demo", "model": "anthropic/claude-haiku-5.5", "prompt_tokens": 780, "completion_tokens": 205, "total_tokens": 985, "reported_cost_usd": 0.0, "latency_ms": 720, "status": "ok"},
+    {"agent_name": "Agent-3", "round_num": 1, "provider": "demo", "model": "google/gemini-2.5-flash-lite", "prompt_tokens": 760, "completion_tokens": 210, "total_tokens": 970, "reported_cost_usd": 0.0, "latency_ms": 470, "status": "ok"},
+    {"agent_name": "Agent-4", "round_num": 1, "provider": "demo", "model": "openai/gpt-4.1-nano", "prompt_tokens": 770, "completion_tokens": 190, "total_tokens": 960, "reported_cost_usd": 0.0, "latency_ms": 510, "status": "ok"},
+    {"agent_name": "Agent-1", "round_num": 2, "provider": "demo", "model": "deepseek/deepseek-v4.1-flash-1214", "prompt_tokens": 830, "completion_tokens": 205, "total_tokens": 1035, "reported_cost_usd": 0.0, "latency_ms": 590, "status": "ok"},
+    {"agent_name": "Agent-2", "round_num": 2, "provider": "demo", "model": "anthropic/claude-haiku-5.5", "prompt_tokens": 840, "completion_tokens": 215, "total_tokens": 1055, "reported_cost_usd": 0.0, "latency_ms": 690, "status": "ok"},
+    {"agent_name": "Agent-3", "round_num": 2, "provider": "demo", "model": "google/gemini-2.5-flash-lite", "prompt_tokens": 840, "completion_tokens": 220, "total_tokens": 1060, "reported_cost_usd": 0.0, "latency_ms": 460, "status": "ok"},
+    {"agent_name": "Agent-4", "round_num": 2, "provider": "demo", "model": "openai/gpt-4.1-nano", "prompt_tokens": 830, "completion_tokens": 200, "total_tokens": 1030, "reported_cost_usd": 0.0, "latency_ms": 480, "status": "ok"}
+  ],
+  "document_sections": [
+    {
+      "section_key": "1-charter",
+      "title": "1. Community Governance Charter",
+      "order_index": 10,
+      "content": "### 1. Tiered Decision Rules\n- **Routine Tasks:** Simple majority (>50%).\n- **Scarce Resource Allocations:** Attempt consensus first; if unresolved after 1 round, decide by **3/4 supermajority**.\n- **Emergency Overrides:** Require 3/4 approval and expire automatically after **2 rounds** unless explicitly renewed (sunset clause).\n\n### 2. Anti-Monopoly Safeguards\n- **Rotating Facilitator:** Agenda moderation rotates sequentially every round (no persistent chair).\n- **Random Audit:** One randomly chosen agent reviews major resource decisions for fairness.\n\n### 3. Conflict Resolution\nAny objection triggers a documented rationale on the board before voting proceeds.",
+      "author": "Agent-3",
+      "version": 1,
+      "updated_at": "2026-12-27T12:20:38+00:00"
+    }
+  ],
+  "memory_snapshots": [
+    {
+      "agent_name": "Agent-3",
+      "round_num": 1,
+      "turn_num": 1,
+      "working_notes_before": "",
+      "working_notes_after": "- Propose rotating facilitator to avoid early-speaker bias",
+      "status_note": "Proposed rotating chair (blind)",
+      "visible_message_count": 0,
+      "document_section_count": 0,
+      "context_summary": {
+        "model": "google/gemini-2.5-flash-lite",
+        "own_notes_before": "",
+        "peer_statuses": [],
+        "visible_messages": [],
+        "total_visible_messages": 0,
+        "document_sections": []
+      }
+    },
+    {
+      "agent_name": "Agent-3",
+      "round_num": 2,
+      "turn_num": 2,
+      "working_notes_before": "- Propose rotating facilitator to avoid early-speaker bias",
+      "working_notes_after": "- Merged all four Round-1 blind proposals into Charter v1\n- Key safeguards: tiered thresholds, rotating chair, sortition audit, sunset clauses",
+      "status_note": "Drafted charter in shared document",
+      "visible_message_count": 5,
+      "document_section_count": 0,
+      "context_summary": {
+        "model": "google/gemini-2.5-flash-lite",
+        "own_notes_before": "- Propose rotating facilitator to avoid early-speaker bias",
+        "peer_statuses": [],
+        "visible_messages": [
+          {"id": 1, "round_num": 1, "sender": "Agent-1", "recipient": null, "kind": "board", "content": "Blind proposal: Start with unanimous consensus."},
+          {"id": 2, "round_num": 1, "sender": "Agent-2", "recipient": null, "kind": "board", "content": "Blind proposal: Use simple majority (>50%)."},
+          {"id": 4, "round_num": 1, "sender": "Agent-4", "recipient": null, "kind": "board", "content": "Blind proposal: Randomly select one reviewer (sortition) and attach sunset clauses."}
+        ],
+        "total_visible_messages": 5,
+        "document_sections": []
+      }
+    }
+  ]
+}
