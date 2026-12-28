@@ -4,8 +4,6 @@
 
 A **local-first multi-agent laboratory** for observing emergent behavior, cooperation, communication patterns, and collective decision-making across equal AI agents — built with **FastAPI**, **SQLite (WAL)**, **Server-Sent Events (SSE)**, and a zero-build **vanilla ES module** UI.
 
-*(Note: This is a local-first social simulation & collaboration laboratory — not a browser-agent benchmark.)*
-
 **No API key required** — starts with **3 pre-loaded English showcase runs** plus a free offline demo mode, or connects directly to **Ollama / LM Studio** or **OpenRouter**.
 
 ![Agentarium walkthrough](docs/screenshots/demo-walkthrough.gif)
@@ -169,7 +167,7 @@ app/
 ## Running Tests
 
 ```bash
-# Backend unit, migration & security guard tests (30 tests)
+# Backend unit, migration & security guard tests (31 tests)
 docker run --rm -v "$PWD:/work" -w /work \
   -e DB_PATH=/tmp/agentarium-test.db \
   -e OPENROUTER_LIVE_ENABLED=false \
