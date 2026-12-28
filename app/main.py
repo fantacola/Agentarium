@@ -1,0 +1,691 @@
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import re
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import Settings, get_settings
+from app.db import Database
+from app.models import ContinueExperimentRequest, CreateExperimentRequest, EstimateCostRequest, HumanMessageRequest
+from app.orchestrator import ExperimentManager
+from app.pricing import DEFAULT_MIX_MODELS, ModelCatalog
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _render_inline_md(escaped_text: str) -> str:
+    """Apply safe inline formatting to already HTML-escaped text."""
+    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped_text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
+    return text
+
+
+def _safe_markdown_to_html(md_text: str) -> str:
+    """XSS-safe minimal Markdown renderer: always escapes HTML before formatting."""
+    lines = (md_text or "").replace("\r\n", "\n").split("\n")
+    out: list[str] = []
+    in_code = False
+    code_buf: list[str] = []
+    in_ul = False
+    in_ol = False
+    in_table = False
+
+    def close_lists() -> None:
+        nonlocal in_ul, in_ol
+        if in_ul:
+            out.append("</ul>")
+            in_ul = False
+        if in_ol:
+            out.append("</ol>")
+            in_ol = False
+
+    def close_table() -> None:
+        nonlocal in_table
+        if in_table:
+            out.append("</tbody></table>")
+            in_table = False
+
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            close_lists()
+            close_table()
+            if in_code:
+                out.append(f"<pre><code>{html.escape(chr(10).join(code_buf))}</code></pre>")
+                code_buf = []
+                in_code = False
+            else:
+                in_code = True
+            continue
+        if in_code:
+            code_buf.append(raw_line)
+            continue
+
+        if not stripped:
+            close_lists()
+            close_table()
+            continue
+
+        # Table rows
+        if stripped.startswith("|") and stripped.endswith("|") and "|" in stripped[1:-1]:
+            close_lists()
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+                continue
+            if not in_table:
+                in_table = True
+                ths = "".join(f"<th>{_render_inline_md(html.escape(c))}</th>" for c in cells)
+                out.append(f"<table><thead><tr>{ths}</tr></thead><tbody>")
+            else:
+                tds = "".join(f"<td>{_render_inline_md(html.escape(c))}</td>" for c in cells)
+                out.append(f"<tr>{tds}</tr>")
+            continue
+        else:
+            close_table()
+
+        h_match = re.match(r"^(#{1,4})\s+(.*)$", stripped)
+        if h_match:
+            close_lists()
+            level = len(h_match.group(1))
+            out.append(f"<h{level}>{_render_inline_md(html.escape(h_match.group(2)))}</h{level}>")
+            continue
+
+        ul_match = re.match(r"^[-*•]\s+(.*)$", stripped)
+        if ul_match:
+            if in_ol:
+                out.append("</ol>")
+                in_ol = False
+            if not in_ul:
+                out.append("<ul>")
+                in_ul = True
+            out.append(f"<li>{_render_inline_md(html.escape(ul_match.group(1)))}</li>")
+            continue
+
+        ol_match = re.match(r"^\d+[.)]\s+(.*)$", stripped)
+        if ol_match:
+            if in_ul:
+                out.append("</ul>")
+                in_ul = False
+            if not in_ol:
+                out.append("<ol>")
+                in_ol = True
+            out.append(f"<li>{_render_inline_md(html.escape(ol_match.group(1)))}</li>")
+            continue
+
+        close_lists()
+        out.append(f"<p>{_render_inline_md(html.escape(stripped))}</p>")
+
+    if in_code:
+        out.append(f"<pre><code>{html.escape(chr(10).join(code_buf))}</code></pre>")
+    close_lists()
+    close_table()
+    return "\n".join(out)
+
+
+def _render_shared_document_markdown(full: dict[str, Any]) -> str:
+    exp = full["experiment"]
+    sections = full.get("document_sections") or []
+    lines = [f"# {exp['title']}", ""]
+    if not sections:
+        lines.append("*(Dieses Experiment enthält noch keine Abschnitte im Gemeinsamen Dokument.)*")
+        return "\n".join(lines) + "\n"
+    for sec in sections:
+        lines.extend([f"## {sec['title']}", "", sec["content"].strip(), ""])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _render_shared_document_html(full: dict[str, Any]) -> str:
+    exp = full["experiment"]
+    sections = full.get("document_sections") or []
+    body_parts: list[str] = [
+        f"<h1>{html.escape(exp['title'])}</h1>",
+        f"<p class='meta'>Export aus dem Multi-Agenten-Labor · Modell: {html.escape(exp['model'])} · "
+        f"Abschnitte: {len(sections)}</p>",
+    ]
+    if not sections:
+        body_parts.append("<p><em>Noch keine Abschnitte im Gemeinsamen Dokument vorhanden.</em></p>")
+    for sec in sections:
+        rendered = _safe_markdown_to_html(sec["content"])
+        body_parts.append(
+            f"<section class='doc-sec'>"
+            f"<h2>{html.escape(sec['title'])}</h2>"
+            f"<div class='sec-meta'>{html.escape(sec['author'])} · Version {int(sec['version'])}</div>"
+            f"{rendered}"
+            f"</section>"
+        )
+    inner = "\n".join(body_parts)
+    return (
+        "<!DOCTYPE html><html lang='de'><head><meta charset='UTF-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{html.escape(exp['title'])}</title>"
+        "<style>"
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:860px;margin:2rem auto;padding:0 1.25rem;line-height:1.65;color:#111827;background:#ffffff;}"
+        "h1{border-bottom:2px solid #e5e7eb;padding-bottom:.4rem;}"
+        "h2{margin-top:2rem;color:#1e3a8a;border-bottom:1px solid #e5e7eb;padding-bottom:.25rem;}"
+        ".meta,.sec-meta{color:#6b7280;font-size:.85rem;margin-top:-.4rem;margin-bottom:.9rem;}"
+        "pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow-x:auto;font-size:.9rem;}"
+        "code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f1f5f9;padding:.1rem .35rem;border-radius:4px;font-size:.9em;}"
+        "pre code{background:transparent;padding:0;}"
+        "table{border-collapse:collapse;width:100%;margin:1rem 0;}"
+        "th,td{border:1px solid #cbd5e1;padding:.5rem .7rem;text-align:left;}"
+        "th{background:#f8fafc;}"
+        "ul,ol{padding-left:1.5rem;}"
+        "</style></head><body>"
+        f"{inner}"
+        "</body></html>\n"
+    )
+
+
+def _render_markdown_export(full: dict[str, Any]) -> str:
+    exp = full["experiment"]
+    agents = full["agents"]
+    messages = full["messages"]
+    calls = full["model_calls"]
+    sections = full.get("document_sections") or []
+
+    lines = [
+        f"# {exp['title']}",
+        "",
+        f"- **Experiment-ID:** `{exp['id']}`",
+        f"- **Modus:** `{'OFFLINE-DEMO' if exp['mode'] == 'demo' else 'LIVE (OpenRouter)'}`",
+        f"- **Modell:** `{exp['model']}`",
+        f"- **Status:** `{exp['status']}`" + (f" ({exp['stop_reason']})" if exp.get("stop_reason") else ""),
+        f"- **Modellaufrufe:** {exp['calls_made']} / {exp['max_calls']}",
+        f"- **Tokens:** {exp['total_tokens']} (Prompt: {exp['prompt_tokens']}, Completion: {exp['completion_tokens']})",
+        f"- **Gemeldete Kosten:** ${exp['total_cost_usd']:.6f} / Limit ${exp['max_cost_usd']:.2f}",
+        f"- **Kostenrückmeldung fehlend:** {'Ja' if exp.get('cost_missing') else 'Nein'}",
+        f"- **Erstellt:** {exp['created_at']}",
+    ]
+    if exp.get("sandbox_env") and exp.get("sandbox_env") != "none":
+        if exp["sandbox_env"] == "web_research":
+            mode_label = "Demo simuliert" if exp.get("mode") == "demo" else "Live, nur GET"
+            lines.append(f"- **Werkzeug-Modus:** `web_research` (Read-Only Allowlist, {mode_label})")
+        else:
+            lines.append(f"- **Virtuelle Umgebung (Pseudo-Tools):** `{exp['sandbox_env']}` (100 % simuliert)")
+    if exp.get("error_message"):
+        lines.append(f"- **Hinweis/Fehler:** {exp['error_message']}")
+
+    lines.extend(["", "## Experimentauftrag", "", exp["prompt"], "", "## Gemeinsames Dokument", ""])
+    if not sections:
+        lines.extend(["*(Noch keine Abschnitte gespeichert.)*", ""])
+    else:
+        for sec in sections:
+            lines.extend(
+                [
+                    f"### {sec['title']} *(v{sec['version']}, {sec['author']})*",
+                    "",
+                    sec["content"].strip(),
+                    "",
+                ]
+            )
+
+    lines.extend(["## Nachrichtenverlauf", ""])
+    for m in messages:
+        if m["kind"] == "direct":
+            header = f"### [Runde {m['round_num']}] {m['sender']} → {m['recipient']} *(Direktnachricht)*"
+        elif m["kind"] == "human":
+            target = m.get("recipient") or "Alle"
+            suffix = " *(geheime Direktnachricht)*" if m.get("recipient") else ""
+            header = f"### [Runde {m['round_num']}] Mensch → {target}{suffix}"
+        elif m["kind"] == "system" and m.get("sender") == "Tool":
+            tool_label = "Web-Recherche-Tool" if str(m.get("content") or "").startswith("[WEB-TOOL") else "Pseudo-Tool"
+            header = f"### [Runde {m['round_num']}] {tool_label} ({m.get('recipient') or 'Agent'})"
+            lines.extend([header, f"*{m['created_at']}*", "", "```text", m["content"], "```", ""])
+            continue
+        elif m["kind"] == "system":
+            header = f"### [System] Runde {m['round_num']}"
+        else:
+            header = f"### [Runde {m['round_num']}] {m['sender']}"
+        lines.extend([header, f"*{m['created_at']}*", "", m["content"], ""])
+
+    lines.extend(["## Individuelle Arbeitsnotizen", ""])
+    for a in agents:
+        agent_model_label = f", Modell: {a['model']}" if a.get("model") else ""
+        lines.extend(
+            [
+                f"### {a['name']} (Status: {a['status']}, Züge: {a['turns_completed']}, Kosten: ${a['total_cost_usd']:.6f}{agent_model_label})",
+                f"**Fokus:** {a['status_note'] or '—'}",
+                "",
+                a["working_notes"] or "*(keine Arbeitsnotizen)*",
+                "",
+            ]
+        )
+
+    lines.extend(["## Modellaufrufe & Kostenprotokoll", ""])
+    lines.append("| # | Runde | Agent | Provider | Modell | Prompt | Completion | Gesamt | Kosten (USD) | Latenz (ms) | Status |")
+    lines.append("|---|-------|-------|----------|--------|--------|------------|--------|--------------|-------------|--------|")
+    for idx, c in enumerate(calls, start=1):
+        cost_str = f"${c['reported_cost_usd']:.6f}" if c["reported_cost_usd"] is not None else "FEHLT"
+        lines.append(
+            f"| {idx} | {c['round_num']} | {c['agent_name']} | {c['provider']} | `{c['model']}` "
+            f"| {c['prompt_tokens']} | {c['completion_tokens']} | {c['total_tokens']} | {cost_str} | {c['latency_ms']} | {c['status']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
+    settings = settings_override or get_settings()
+    db = Database(settings.db_path)
+    catalog = ModelCatalog(base_url=settings.openrouter_base_url)
+    manager = ExperimentManager(db=db, settings=settings, catalog=catalog)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        db.reconcile_interrupted_experiments()
+        sync_task: Optional[asyncio.Task[bool]] = None
+        if "openrouter.ai" in settings.openrouter_base_url:
+            sync_task = asyncio.create_task(catalog.refresh_from_openrouter())
+        yield
+        if sync_task and not sync_task.done():
+            sync_task.cancel()
+        active_id = manager.get_active_experiment_id()
+        if active_id:
+            await manager.stop_experiment(active_id)
+
+    app = FastAPI(title="Multi-Agenten-Labor", version="1.0.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.db = db
+    app.state.catalog = catalog
+    app.state.manager = manager
+    key_balance_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.middleware("http")
+    async def no_cache_static_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.get("/")
+    async def index() -> FileResponse:
+        return FileResponse(
+            str(STATIC_DIR / "index.html"),
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
+
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "active_experiment_id": manager.get_active_experiment_id(),
+            "live_mode_allowed": settings.live_mode_allowed,
+        }
+
+    @app.get("/api/config")
+    async def config() -> dict[str, Any]:
+        return settings.public_config()
+
+    @app.get("/api/key-balance")
+    async def key_balance(refresh: bool = Query(default=False)) -> dict[str, Any]:
+        local_runs, local_spend = db.get_live_spend_summary()
+        local_spend_rounded = round(local_spend, 6)
+        if not settings.openrouter_key_configured:
+            return {
+                "configured": False,
+                "available": False,
+                "limit_usd": None,
+                "usage_usd": None,
+                "remaining_usd": None,
+                "limit_reset": None,
+                "local_live_spend_usd": local_spend_rounded,
+                "local_live_runs": local_runs,
+                "error": None,
+            }
+
+        now = time.monotonic()
+        cached = key_balance_cache.get("data")
+        if not refresh and cached is not None and (now - float(key_balance_cache.get("ts") or 0.0)) < 15.0:
+            out = dict(cached)
+            out["local_live_spend_usd"] = local_spend_rounded
+            out["local_live_runs"] = local_runs
+            return out
+
+        def _num(val: Any) -> Optional[float]:
+            if val is None or isinstance(val, bool):
+                return None
+            try:
+                f = float(val)
+            except (TypeError, ValueError):
+                return None
+            if f != f or f < 0:
+                return None
+            return round(f, 6)
+
+        try:
+            transport = httpx.AsyncHTTPTransport(retries=0)
+            async with httpx.AsyncClient(timeout=8.0, transport=transport) as client:
+                resp = await client.get(
+                    f"{settings.openrouter_base_url}/key",
+                    headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
+                )
+            if resp.status_code != 200:
+                return {
+                    "configured": True,
+                    "available": False,
+                    "limit_usd": None,
+                    "usage_usd": None,
+                    "remaining_usd": None,
+                    "limit_reset": None,
+                    "local_live_spend_usd": local_spend_rounded,
+                    "local_live_runs": local_runs,
+                    "error": f"HTTP {resp.status_code}",
+                }
+            payload = resp.json().get("data") or {}
+            if not isinstance(payload, dict):
+                payload = {}
+            limit_usd = _num(payload.get("limit"))
+            usage_usd = _num(payload.get("usage"))
+            remaining_usd = _num(payload.get("limit_remaining"))
+            if remaining_usd is None and limit_usd is not None and usage_usd is not None:
+                remaining_usd = round(max(0.0, limit_usd - usage_usd), 6)
+            reset_raw = payload.get("limit_reset")
+            limit_reset = str(reset_raw)[:40] if reset_raw is not None else None
+            result = {
+                "configured": True,
+                "available": True,
+                "limit_usd": limit_usd,
+                "usage_usd": usage_usd,
+                "remaining_usd": remaining_usd,
+                "limit_reset": limit_reset,
+                "local_live_spend_usd": local_spend_rounded,
+                "local_live_runs": local_runs,
+                "error": None,
+            }
+            key_balance_cache["ts"] = now
+            key_balance_cache["data"] = dict(result)
+            return result
+        except Exception as exc:
+            return {
+                "configured": True,
+                "available": False,
+                "limit_usd": None,
+                "usage_usd": None,
+                "remaining_usd": None,
+                "limit_reset": None,
+                "local_live_spend_usd": local_spend_rounded,
+                "local_live_runs": local_runs,
+                "error": exc.__class__.__name__,
+            }
+
+    @app.get("/api/models")
+    async def list_models() -> dict[str, Any]:
+        return {
+            "models": catalog.list_curated(),
+            "default_mix_models": DEFAULT_MIX_MODELS,
+            "catalog_synced": catalog.synced,
+        }
+
+    @app.post("/api/estimate")
+    async def estimate_cost(payload: EstimateCostRequest) -> dict[str, Any]:
+        return catalog.estimate_run_cost(
+            agent_models=payload.agent_models,
+            max_calls=payload.max_calls,
+            max_output_tokens=payload.max_output_tokens,
+            max_cost_usd=payload.max_cost_usd,
+        )
+
+    @app.get("/api/experiments")
+    async def list_experiments() -> dict[str, Any]:
+        return {
+            "experiments": [manager.enrich_experiment(e) for e in db.list_experiments()],
+            "active_experiment_id": manager.get_active_experiment_id(),
+        }
+
+    @app.post("/api/experiments", status_code=201)
+    async def create_and_start_experiment(payload: CreateExperimentRequest) -> dict[str, Any]:
+        if payload.max_calls > settings.max_calls_hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"max_calls überschreitet das serverseitige Limit ({settings.max_calls_hard_limit}).",
+            )
+        if payload.max_duration_seconds > settings.max_duration_seconds_hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"max_duration_seconds überschreitet das serverseitige Limit ({settings.max_duration_seconds_hard_limit}s).",
+            )
+        if payload.max_output_tokens > settings.max_output_tokens_hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"max_output_tokens überschreitet das serverseitige Limit ({settings.max_output_tokens_hard_limit}).",
+            )
+        if payload.max_cost_usd > settings.max_cost_usd_hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"max_cost_usd überschreitet das serverseitige Hard-Limit (${settings.max_cost_usd_hard_limit:.2f}).",
+            )
+
+        if payload.mode == "live":
+            if not settings.openrouter_live_enabled:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Live-Modus ist serverseitig deaktiviert (OPENROUTER_LIVE_ENABLED=false).",
+                )
+            if not settings.openrouter_key_configured:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Kein separater OpenRouter API-Key konfiguriert (OPENROUTER_API_KEY fehlt).",
+                )
+            if not payload.acknowledge_live_cost_limit:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Bitte bestätigen Sie, dass ein separater OpenRouter-Key mit festem Kreditlimit (max. USD 2, ohne Auto-Reset) verwendet wird.",
+                )
+            if payload.sandbox_env == "web_research" and not settings.web_research_enabled:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Web-Recherche im Live-Modus ist serverseitig deaktiviert (WEB_RESEARCH_ENABLED=false).",
+                )
+
+        if payload.agent_models is not None:
+            if len(payload.agent_models) != payload.agent_count or any(not m.strip() for m in payload.agent_models):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"agent_models muss genau {payload.agent_count} nicht-leere Modell-IDs enthalten.",
+                )
+
+        try:
+            full = await manager.start_experiment(
+                title=payload.title,
+                prompt=payload.prompt,
+                mode=payload.mode,
+                model=payload.model,
+                agent_count=payload.agent_count,
+                max_calls=payload.max_calls,
+                max_duration_seconds=payload.max_duration_seconds,
+                max_output_tokens=payload.max_output_tokens,
+                max_cost_usd=payload.max_cost_usd,
+                turn_delay_seconds=payload.turn_delay_seconds,
+                pause_after_round=payload.pause_after_round,
+                agent_models=payload.agent_models,
+                sandbox_env=payload.sandbox_env,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return full
+
+    @app.get("/api/experiments/{exp_id}")
+    async def get_experiment(exp_id: str) -> dict[str, Any]:
+        full = manager.enrich_full(db.get_experiment_full(exp_id))
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        return full
+
+    @app.post("/api/experiments/{exp_id}/pause")
+    async def pause_experiment(exp_id: str) -> dict[str, Any]:
+        full = await manager.pause_experiment(exp_id)
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        return full
+
+    @app.post("/api/experiments/{exp_id}/resume")
+    async def resume_experiment(exp_id: str) -> dict[str, Any]:
+        full = await manager.resume_experiment(exp_id)
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        return full
+
+    @app.post("/api/experiments/{exp_id}/continue")
+    async def continue_experiment(exp_id: str, payload: ContinueExperimentRequest) -> dict[str, Any]:
+        exp = db.get_experiment(exp_id)
+        if not exp:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        if exp["mode"] == "live":
+            if not settings.openrouter_live_enabled:
+                raise HTTPException(status_code=400, detail="Live-Modus ist serverseitig deaktiviert.")
+            if not settings.openrouter_key_configured:
+                raise HTTPException(status_code=400, detail="Kein OpenRouter API-Key konfiguriert.")
+            if not payload.acknowledge_live_cost_limit:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Bitte bestätigen Sie die Fortsetzung im Live-Modus (Kostenlimit beachten).",
+                )
+            if exp.get("sandbox_env") == "web_research" and not settings.web_research_enabled:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Web-Recherche im Live-Modus ist serverseitig deaktiviert (WEB_RESEARCH_ENABLED=false).",
+                )
+        try:
+            full = await manager.continue_experiment(
+                exp_id,
+                extra_calls=payload.extra_calls,
+                extra_duration_seconds=payload.extra_duration_seconds,
+                human_message=payload.human_message,
+                recipient=payload.recipient,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return full
+
+    @app.post("/api/experiments/{exp_id}/stop")
+    async def stop_experiment(exp_id: str) -> dict[str, Any]:
+        full = await manager.stop_experiment(exp_id)
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        return full
+
+    @app.post("/api/experiments/{exp_id}/messages", status_code=201)
+    async def post_message(exp_id: str, payload: HumanMessageRequest) -> dict[str, Any]:
+        try:
+            msg = manager.post_human_message(exp_id, payload.content, payload.recipient)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"message": msg}
+
+    @app.get("/api/experiments/{exp_id}/events")
+    async def stream_events(exp_id: str, request: Request) -> StreamingResponse:
+        if not db.get_experiment(exp_id):
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+
+        queue = manager.event_bus.subscribe(exp_id)
+
+        async def event_generator():
+            try:
+                # Send initial snapshot so newly connected UI is always consistent
+                snapshot = manager.enrich_full(db.get_experiment_full(exp_id))
+                if snapshot:
+                    yield f"event: snapshot\ndata: {json.dumps(snapshot, ensure_ascii=False)}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        evt = await asyncio.wait_for(queue.get(), timeout=15.0)
+                        yield f"event: {evt['type']}\ndata: {json.dumps(evt['data'], ensure_ascii=False)}\n\n"
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                manager.event_bus.unsubscribe(exp_id, queue)
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.get("/api/experiments/{exp_id}/export")
+    async def export_experiment(
+        exp_id: str,
+        fmt: str = Query(default="json", alias="format"),
+    ):
+        full = db.get_experiment_full(exp_id)
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        short_id = exp_id[:8]
+        if fmt.lower() == "markdown" or fmt.lower() == "md":
+            md = _render_markdown_export(full)
+            return PlainTextResponse(
+                content=md,
+                media_type="text/markdown; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="agentenlabor-{short_id}.md"'},
+            )
+        if fmt.lower() == "json":
+            return JSONResponse(
+                content=full,
+                headers={"Content-Disposition": f'attachment; filename="agentenlabor-{short_id}.json"'},
+            )
+        raise HTTPException(status_code=400, detail="Format muss 'json' oder 'markdown' sein.")
+
+    @app.get("/api/experiments/{exp_id}/document")
+    async def export_shared_document(
+        exp_id: str,
+        fmt: str = Query(default="markdown", alias="format"),
+    ):
+        full = db.get_experiment_full(exp_id)
+        if not full:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        short_id = exp_id[:8]
+        norm_fmt = fmt.lower()
+        if norm_fmt in {"markdown", "md"}:
+            return PlainTextResponse(
+                content=_render_shared_document_markdown(full),
+                media_type="text/markdown; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="dokument-{short_id}.md"'},
+            )
+        if norm_fmt == "html":
+            return PlainTextResponse(
+                content=_render_shared_document_html(full),
+                media_type="text/html; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="dokument-{short_id}.html"'},
+            )
+        raise HTTPException(status_code=400, detail="Format muss 'markdown' oder 'html' sein.")
+
+    @app.delete("/api/experiments/{exp_id}")
+    async def delete_experiment(exp_id: str) -> dict[str, Any]:
+        exp = db.get_experiment(exp_id)
+        if not exp:
+            raise HTTPException(status_code=404, detail="Experiment nicht gefunden.")
+        if manager.get_active_experiment_id() == exp_id or exp["status"] == "running":
+            raise HTTPException(status_code=409, detail="Laufendes Experiment kann nicht gelöscht werden. Bitte zuerst stoppen.")
+        db.delete_experiment(exp_id)
+        return {"deleted": True, "id": exp_id}
+
+    return app
+
+
+app = create_app()

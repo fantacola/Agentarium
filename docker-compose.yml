@@ -1,0 +1,28 @@
+services:
+  agentenlabor:
+    build: .
+    image: agentenlabor:local
+    container_name: agentenlabor
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8000"
+      - "192.168.178.65:8787:8000"
+    env_file:
+      - .env
+    volumes:
+      - agentenlabor_data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "com.centurylinklabs.watchtower.enable=false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  agentenlabor_data:
