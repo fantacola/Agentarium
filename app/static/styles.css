@@ -1768,6 +1768,15 @@ body.focus-mode #view-live {
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   background: var(--bg);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.briefings-details.has-active {
+  border-color: rgba(244, 184, 96, 0.55);
+  background: var(--warn-soft);
+}
+.briefings-details.has-active .count-pill {
+  background: rgba(244, 184, 96, 0.22);
+  color: var(--warn);
 }
 .briefings-summary {
   list-style: none;
@@ -1779,6 +1788,14 @@ body.focus-mode #view-live {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
+}
+.briefings-summary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.btn-link-warn {
+  color: var(--warn);
 }
 .briefings-summary::-webkit-details-marker { display: none; }
 .briefings-grid {

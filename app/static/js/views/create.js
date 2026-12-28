@@ -87,9 +87,18 @@ export function syncPerAgentModelRows(forceModels = null) {
 
 function updateBriefingsCountPill() {
   const pill = $("briefings-count-pill");
-  if (!pill) return;
+  const detailsEl = $("briefings-details");
+  const clearBtn = $("btn-clear-briefings");
   const active = (state.agentBriefings || []).filter((b) => String(b || "").trim().length > 0).length;
-  pill.textContent = t("cr.briefingsActive", { n: active });
+  if (pill) pill.textContent = t("cr.briefingsActive", { n: active });
+  if (detailsEl) detailsEl.classList.toggle("has-active", active > 0);
+  if (clearBtn) clearBtn.classList.toggle("hidden", active === 0);
+}
+
+export function clearAgentBriefings({ closePanel = true } = {}) {
+  syncAgentBriefingRows([]);
+  const detailsEl = $("briefings-details");
+  if (closePanel && detailsEl) detailsEl.open = false;
 }
 
 export function syncAgentBriefingRows(forceBriefings = null) {
@@ -402,7 +411,7 @@ export function loadExperimentIntoForm(exp) {
   $("exp-per-agent-toggle").checked = false;
   renderPresetCards("");
   syncPerAgentModelRows();
-  syncAgentBriefingRows();
+  clearAgentBriefings({ closePanel: true });
   updateModeIndicator();
   showFormError("");
   showToast(t("cr.copiedToast"), "info");
@@ -547,6 +556,15 @@ export function bindCreateEvents({ onExperimentStarted }) {
     syncAgentBriefingRows();
     scheduleCostEstimate();
   });
+  const clearBriefingsBtn = $("btn-clear-briefings");
+  if (clearBriefingsBtn) {
+    clearBriefingsBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      clearAgentBriefings({ closePanel: true });
+      showToast(t("cr.briefingsClearedToast"), "info", 1800);
+    });
+  }
   const briefingsWrap = $("agent-briefings-wrap");
   if (briefingsWrap) {
     briefingsWrap.addEventListener("input", (ev) => {
@@ -622,6 +640,7 @@ export function bindCreateEvents({ onExperimentStarted }) {
         body: JSON.stringify(payload),
       });
       showToast(t("cr.startedToast"), "success");
+      clearAgentBriefings({ closePanel: true });
       await onExperimentStarted(full);
     } catch (err) {
       showFormError(err.message);

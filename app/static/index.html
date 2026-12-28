@@ -127,7 +127,10 @@
               <details id="briefings-details" class="briefings-details">
                 <summary class="briefings-summary">
                   <span data-i18n="cr.briefingsSummary">Secret start briefings per agent (optional)</span>
-                  <span id="briefings-count-pill" class="count-pill">0 active</span>
+                  <span class="briefings-summary-actions">
+                    <button id="btn-clear-briefings" class="btn-link btn-link-warn hidden" type="button" data-i18n="cr.clearBriefings">Clear</button>
+                    <span id="briefings-count-pill" class="count-pill">0 active</span>
+                  </span>
                 </summary>
                 <p class="field-hint mt-2" data-i18n="cr.briefingsHint">Each filled box is delivered before Round 1 as a secret direct message ("Human → Agent-X") — other agents cannot see it.</p>
                 <div id="agent-briefings-wrap" class="briefings-grid mt-2"></div>
