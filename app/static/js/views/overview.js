@@ -168,7 +168,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
         });
         await onRefreshHistory();
       } catch (err) {
-        showToast(`Fehler: ${err.message}`, "danger");
+        showToast(t("ov.errPrefix", { msg: err.message }), "danger");
       }
       return;
     }
@@ -188,7 +188,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
         showToast(exp.is_archived ? t("ov.restoredToast") : t("ov.archivedToast"), "success");
         await onRefreshHistory();
       } catch (err) {
-        showToast(`Fehler: ${err.message}`, "danger");
+        showToast(t("ov.errPrefix", { msg: err.message }), "danger");
       }
       return;
     }
@@ -215,7 +215,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
         showToast(t("ov.renamedToast"), "success");
         await onRefreshHistory();
       } catch (err) {
-        showToast(`Umbenennen fehlgeschlagen: ${err.message}`, "danger");
+        showToast(t("ov.renameFailed", { msg: err.message }), "danger");
       }
       return;
     }
@@ -240,7 +240,7 @@ export function bindOverviewEvents({ onOpenExperiment, onDuplicateExperiment, on
         showToast(t("ov.deletedToast"), "info");
         await onRefreshHistory(id);
       } catch (err) {
-        showToast(`Löschen fehlgeschlagen: ${err.message}`, "danger");
+        showToast(t("ov.deleteFailed", { msg: err.message }), "danger");
       }
       return;
     }

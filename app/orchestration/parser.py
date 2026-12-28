@@ -258,7 +258,7 @@ def parse_agent_output(
                 document_updates=_filter_document_updates(rec_doc_raw),
                 tool_calls=_filter_tool_calls(rec_tools_raw, allowed_tools),
                 working_notes=(rec_notes.strip()[:6000] if rec_notes is not None and rec_notes.strip() else fallback_notes),
-                status_note=(rec_status.strip()[:160] if rec_status is not None and rec_status.strip() else "Beitrag wiederhergestellt (gekürztes JSON)"),
+                status_note=(rec_status.strip()[:160] if rec_status is not None and rec_status.strip() else "Recovered output (truncated JSON)"),
                 wants_to_continue=wants_to_continue,
                 pass_turn=pass_turn,
             )
@@ -270,7 +270,7 @@ def parse_agent_output(
             document_updates=[],
             tool_calls=[],
             working_notes=fallback_notes,
-            status_note="Beitrag als Freitext gesendet",
+            status_note="Posted as plain text",
             wants_to_continue=True,
         )
 
@@ -290,7 +290,7 @@ def parse_agent_output(
         document_updates=document_updates,
         tool_calls=tool_calls,
         working_notes=working_notes,
-        status_note=status_note or ("Wartet bewusst ab" if pass_turn else "Beitrag erstellt"),
+        status_note=status_note or ("Passed turn" if pass_turn else "Turn completed"),
         wants_to_continue=wants_to_continue,
         pass_turn=pass_turn,
     )

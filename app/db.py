@@ -315,7 +315,7 @@ class Database:
                         UPDATE experiments
                         SET status = 'stopped',
                             stop_reason = 'server_restarted',
-                            error_message = 'Experiment wurde durch Server-Neustart unterbrochen.',
+                            error_message = 'Experiment was interrupted by a server restart.',
                             active_agent = NULL,
                             ended_at = ?
                         WHERE status = 'running'
@@ -338,7 +338,7 @@ class Database:
                             """,
                             (
                                 row["id"],
-                                "Experiment durch Server-Neustart unterbrochen und sicher gestoppt.",
+                                "Experiment interrupted by server restart and safely stopped.",
                                 now,
                             ),
                         )
@@ -414,7 +414,7 @@ class Database:
                     conn.execute(
                         """
                         INSERT INTO agents (id, experiment_id, name, color, model, status, status_note, working_notes)
-                        VALUES (?, ?, ?, ?, ?, 'waiting', 'Bereit', '')
+                        VALUES (?, ?, ?, ?, ?, 'waiting', 'Ready', '')
                         """,
                         (str(uuid.uuid4()), exp_id, agent_name, color, assigned_model),
                     )

@@ -324,7 +324,7 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
             "dm_ratio": dm_ratio,
             "max_round_available": max_round_available,
             "max_round_filter": max_round,
-            "note": "Gemessene Kommunikationsverbindungen (keine KI-Interpretation)",
+            "note": "Measured communication links (no AI interpretation)",
         },
     }
 
@@ -706,39 +706,39 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         if payload.max_calls > settings.max_calls_hard_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"max_calls überschreitet das serverseitige Limit ({settings.max_calls_hard_limit}).",
+                detail=f"max_calls exceeds server hard limit ({settings.max_calls_hard_limit}).",
             )
         if payload.max_duration_seconds > settings.max_duration_seconds_hard_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"max_duration_seconds überschreitet das serverseitige Limit ({settings.max_duration_seconds_hard_limit}s).",
+                detail=f"max_duration_seconds exceeds server hard limit ({settings.max_duration_seconds_hard_limit}s).",
             )
         if payload.max_output_tokens > settings.max_output_tokens_hard_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"max_output_tokens überschreitet das serverseitige Limit ({settings.max_output_tokens_hard_limit}).",
+                detail=f"max_output_tokens exceeds server hard limit ({settings.max_output_tokens_hard_limit}).",
             )
         if payload.max_cost_usd > settings.max_cost_usd_hard_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"max_cost_usd überschreitet das serverseitige Hard-Limit (${settings.max_cost_usd_hard_limit:.2f}).",
+                detail=f"max_cost_usd exceeds server hard limit (${settings.max_cost_usd_hard_limit:.2f}).",
             )
 
         if payload.mode == "live":
             if not settings.openrouter_live_enabled:
                 raise HTTPException(
                     status_code=400,
-                    detail="Live-Modus ist serverseitig deaktiviert (OPENROUTER_LIVE_ENABLED=false).",
+                    detail="Live mode is disabled on the server (OPENROUTER_LIVE_ENABLED=false).",
                 )
             if not settings.openrouter_key_configured:
                 raise HTTPException(
                     status_code=400,
-                    detail="Kein separater OpenRouter API-Key konfiguriert (OPENROUTER_API_KEY fehlt).",
+                    detail="No OpenRouter API key configured (OPENROUTER_API_KEY missing).",
                 )
             if not payload.acknowledge_live_cost_limit:
                 raise HTTPException(
                     status_code=400,
-                    detail="Bitte bestätigen Sie, dass ein separater OpenRouter-Key mit festem Kreditlimit (max. USD 2, ohne Auto-Reset) verwendet wird.",
+                    detail="Please confirm you are using a separate OpenRouter key with a hard credit cap (no auto-reset).",
                 )
             if payload.sandbox_env == "web_research" and not settings.web_research_enabled:
                 raise HTTPException(

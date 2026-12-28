@@ -106,7 +106,7 @@ function renderAgentInspector(agentName) {
     ? recent
         .map((m) => {
           const isTool = m.kind === "system" && m.sender === "Tool";
-          const kind = isTool ? "Tool" : m.kind === "direct" ? `→ ${m.recipient}` : "Brett";
+          const kind = isTool ? "Tool" : m.kind === "direct" ? `→ ${m.recipient}` : t("ins.board");
           const preview = String(m.content || "").replace(/\s+/g, " ").slice(0, 96);
           return `
             <button class="inspector-activity-item" type="button" data-jump-msg="${m.id}">

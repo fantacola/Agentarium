@@ -59,7 +59,7 @@ function buildMessageElement(m) {
           </span>
           <span class="tool-summary-right">
             <span class="msg-meta-muted">${escapeHtml(m.recipient || "Agent")} · ${escapeHtml(formatTimeShort(m.created_at))}</span>
-            <button class="icon-btn icon-btn-xs" type="button" data-inspect-tool="${m.id}" title="Im Inspektor öffnen">${icon("panelRight", 13)}</button>
+            <button class="icon-btn icon-btn-xs" type="button" data-inspect-tool="${m.id}" title="${escapeHtml(t("lv.inspectTool"))}">${icon("panelRight", 13)}</button>
           </span>
         </summary>
         ${outputText ? `<pre class="tool-output">${escapeHtml(outputText)}</pre>` : ""}
@@ -88,7 +88,7 @@ function buildMessageElement(m) {
           <span class="msg-sender" style="color: ${escapeHtml(color)}">${escapeHtml(m.sender)}</span>
           <span class="msg-arrow">→</span>
           <span class="msg-recipient">${escapeHtml(m.recipient || "")}</span>
-          <span class="msg-priv-badge">${icon("lock", 11)} Privat</span>
+          <span class="msg-priv-badge">${icon("lock", 11)} ${escapeHtml(t("lv.privateBadge"))}</span>
         </div>
         <div class="msg-head-right">
           <span class="msg-time mono">${escapeHtml(formatTimeShort(m.created_at))}</span>
@@ -101,14 +101,14 @@ function buildMessageElement(m) {
 
   if (m.kind === "human") {
     article.classList.add("msg-human");
-    const target = m.recipient ? `→ ${m.recipient}` : "→ Alle";
+    const target = m.recipient ? `→ ${m.recipient}` : t("lv.toAllShort");
     article.innerHTML = `
       <div class="msg-head">
         <div class="msg-head-left">
           <span class="human-avatar">${icon("user", 14)}</span>
-          <span class="msg-sender accent-ok">Mensch</span>
+          <span class="msg-sender accent-ok">${escapeHtml(t("lv.humanLabel"))}</span>
           <span class="msg-recipient">${escapeHtml(target)}</span>
-          ${m.recipient ? `<span class="msg-priv-badge">${icon("lock", 11)} Geheim</span>` : ""}
+          ${m.recipient ? `<span class="msg-priv-badge">${icon("lock", 11)} ${escapeHtml(t("lv.secretBadge"))}</span>` : ""}
         </div>
         <div class="msg-head-right">
           <span class="msg-time mono">${escapeHtml(formatTimeShort(m.created_at))}</span>
@@ -141,7 +141,7 @@ function buildRoundDivider(roundNum) {
   const div = document.createElement("div");
   div.className = "round-divider";
   div.dataset.round = String(roundNum);
-  div.innerHTML = `<span>Runde ${Number(roundNum || 0)}</span>`;
+  div.innerHTML = `<span>${escapeHtml(t("ov.round", { n: Number(roundNum || 0) }))}</span>`;
   return div;
 }
 
@@ -205,7 +205,7 @@ export function renderTelemetry() {
     $("metric-cost").textContent = "$0.0000";
     costBox.classList.remove("metric-danger");
     if (roundBar) roundBar.style.width = "0%";
-    if (roundText) roundText.textContent = "Runde 0";
+    if (roundText) roundText.textContent = t("ov.round", { n: 0 });
     pauseBanner.classList.add("hidden");
     alertEl.classList.add("hidden");
     livePauseBtn.disabled = true;
@@ -285,8 +285,8 @@ export function renderTelemetry() {
   $("metric-tokens").title = `Prompt: ${exp.prompt_tokens} · Completion: ${exp.completion_tokens}`;
   $("metric-cost").textContent = exp.cost_missing ? `${formatCost(exp.total_cost_usd)} !` : formatCost(exp.total_cost_usd);
   $("metric-cost").title = exp.cost_missing
-    ? "Kostenrückmeldung fehlte"
-    : `Schwelle: $${Number(exp.max_cost_usd).toFixed(2)}`;
+    ? t("lv.costMissing")
+    : t("lv.costLimitTitle", { lim: Number(exp.max_cost_usd).toFixed(2) });
 
   costBox.classList.toggle("metric-danger", Boolean(exp.cost_missing || exp.stop_reason === "cost_limit_reached"));
 
@@ -294,7 +294,7 @@ export function renderTelemetry() {
     alertEl.textContent = exp.error_message;
     alertEl.className = exp.status === "error" ? "alert alert-danger" : "alert alert-warning";
   } else if (exp.cost_missing) {
-    alertEl.textContent = "Warnung: Provider hat keine Kostenrückmeldung (usage.cost) geliefert. Experiment wurde gestoppt.";
+    alertEl.textContent = t("lv.costMissingAlert");
     alertEl.className = "alert alert-danger";
   } else {
     alertEl.classList.add("hidden");
@@ -465,7 +465,7 @@ export function renderMessagesFull() {
 
   const filtered = state.messages.filter(messageMatchesFilter);
   if (!filtered.length) {
-    list.innerHTML = `<div class="empty-state">${state.messages.length ? "Keine Nachrichten für diesen Filter." : "Starte ein Experiment oder wähle eines aus der Übersicht."}</div>`;
+    list.innerHTML = `<div class="empty-state">${escapeHtml(state.messages.length ? t("lv.emptyFiltered") : t("lv.emptyFeed"))}</div>`;
     return;
   }
 
@@ -524,7 +524,7 @@ export function renderSplitDocument() {
   const totalWords = sections.reduce((acc, s) => acc + String(s.content || "").trim().split(/\s+/).filter(Boolean).length, 0);
   if (stats) stats.textContent = `${sections.length} Abschn. · ${totalWords} W.`;
   if (!sections.length) {
-    body.innerHTML = `<p class="empty-state">Noch keine Inhalte im Gemeinsamen Dokument.</p>`;
+    body.innerHTML = `<p class="empty-state">${escapeHtml(t("lv.docEmpty"))}</p>`;
     return;
   }
   body.innerHTML = sections
@@ -574,7 +574,7 @@ export async function doResume() {
     state.currentExp = full.experiment;
     renderTelemetry();
   } catch (err) {
-    showToast(`Fortsetzen fehlgeschlagen: ${err.message}`, "danger");
+    showToast(t("lv.continueFailed", { msg: err.message }), "danger");
   } finally {
     $("btn-live-resume").disabled = false;
   }
@@ -592,7 +592,7 @@ export async function doStep(mode = "turn", agentName = null) {
     state.currentExp = full.experiment;
     renderTelemetry();
   } catch (err) {
-    showToast(`Schritt fehlgeschlagen: ${err.message}`, "danger");
+    showToast(t("lv.stepFailed", { msg: err.message }), "danger");
   }
 }
 
@@ -603,10 +603,10 @@ export async function doStop() {
     const full = await apiFetch(`/api/experiments/${encodeURIComponent(state.currentExpId)}/stop`, { method: "POST" });
     state.currentExp = full.experiment;
     renderTelemetry();
-    showToast("Experiment gestoppt.", "info");
+    showToast(t("lv.stoppedToast"), "info");
     return full;
   } catch (err) {
-    showToast(`Stopp fehlgeschlagen: ${err.message}`, "danger");
+    showToast(t("lv.stopFailed", { msg: err.message }), "danger");
     renderTelemetry();
     return null;
   }
@@ -618,7 +618,7 @@ export async function doContinueRound(humanMessage = null, { onContinued } = {})
   const hardCalls = (state.config && state.config.hard_limits && state.config.hard_limits.max_calls) || 40;
   const remainingHard = Math.max(0, hardCalls - Number(exp.calls_made || 0));
   if (remainingHard <= 0) {
-    showToast(`Hard-Limit (${hardCalls} Aufrufe) ist erreicht.`, "warning");
+    showToast(t("lv.hardLimitReached", { n: hardCalls }), "warning");
     return;
   }
   const agentCount = Math.max(1, Number(exp.agent_count || state.agents.size || 4));
@@ -626,7 +626,7 @@ export async function doContinueRound(humanMessage = null, { onContinued } = {})
   const neededForRound = nextIdx > 0 ? agentCount - nextIdx : agentCount;
   const estExtraCalls = Math.min(neededForRound, remainingHard);
 
-  const decision = await confirmLiveContinue(exp, estExtraCalls, "+1 Runde");
+  const decision = await confirmLiveContinue(exp, estExtraCalls, t("lv.stepRound"));
   if (!decision.confirmed) return;
 
   const recipient = state.recipientByExp.get(state.currentExpId) || $("human-recipient").value || null;
@@ -650,7 +650,7 @@ export async function doContinueRound(humanMessage = null, { onContinued } = {})
     }
     if (onContinued) await onContinued(full);
   } catch (err) {
-    showToast(`Fortsetzen fehlgeschlagen: ${err.message}`, "danger");
+    showToast(t("lv.continueFailed", { msg: err.message }), "danger");
   } finally {
     $("btn-live-continue").disabled = false;
     $("btn-send-and-continue").disabled = false;
@@ -681,7 +681,7 @@ export async function doSendHumanMessage(andResume = false) {
     $("human-input").value = "";
     if (andResume) await doResume();
   } catch (err) {
-    showToast(`Nachricht fehlgeschlagen: ${err.message}`, "danger");
+    showToast(t("lv.msgFailed", { msg: err.message }), "danger");
   } finally {
     $("btn-send-human").disabled = false;
     $("btn-send-and-resume").disabled = false;

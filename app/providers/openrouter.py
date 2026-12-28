@@ -50,7 +50,7 @@ class OpenRouterProvider(ModelProvider):
         context: dict[str, Any],
     ) -> ProviderResult:
         if not self.api_key:
-            raise ProviderError("Kein OpenRouter API-Key konfiguriert.")
+            raise ProviderError("No OpenRouter API key configured.")
 
         url = f"{self.base_url}/chat/completions"
         headers = {
@@ -82,9 +82,9 @@ class OpenRouterProvider(ModelProvider):
             async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
                 response = await client.post(url, headers=headers, json=body)
         except httpx.TimeoutException as exc:
-            raise ProviderError(f"Zeitüberschreitung beim Modellaufruf ({timeout:.1f}s).") from exc
+            raise ProviderError(f"Model call timed out ({timeout:.1f}s).") from exc
         except httpx.RequestError as exc:
-            raise ProviderError(f"Netzwerkfehler beim Modellaufruf: {exc.__class__.__name__}") from exc
+            raise ProviderError(f"Network error during model call: {exc.__class__.__name__}") from exc
 
         latency_ms = int((time.monotonic() - start) * 1000)
 
@@ -99,19 +99,19 @@ class OpenRouterProvider(ModelProvider):
                     detail = str(err_obj)[:240]
             except Exception:
                 detail = response.text[:240]
-            raise ProviderError(f"OpenRouter HTTP {response.status_code}: {detail or 'Unbekannter Fehler'}")
+            raise ProviderError(f"OpenRouter HTTP {response.status_code}: {detail or 'Unknown error'}")
 
         try:
             data = response.json()
         except Exception as exc:
-            raise ProviderError("Ungültige JSON-Antwort von OpenRouter.") from exc
+            raise ProviderError("Invalid JSON response from OpenRouter.") from exc
 
         if not isinstance(data, dict):
-            raise ProviderError("Unerwartete Antwortstruktur von OpenRouter.")
+            raise ProviderError("Unexpected response structure from OpenRouter.")
 
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
-            raise ProviderError("Antwort enthält keine choices.")
+            raise ProviderError("Response contained no choices.")
 
         choice0 = choices[0] if isinstance(choices[0], dict) else {}
         finish_reason = str(choice0.get("finish_reason") or "").strip()
@@ -131,22 +131,22 @@ class OpenRouterProvider(ModelProvider):
             has_reasoning = bool(message_obj.get("reasoning") or message_obj.get("reasoning_content"))
             if has_reasoning and finish_reason == "length":
                 detail = (
-                    f"Antwort leer (finish_reason=length): Das Modell hat alle Ausgabetokens "
-                    f"({completion_tokens}/{int(max_output_tokens)}) im internen Reasoning verbraucht. "
-                    "Setze OPENROUTER_REASONING_EFFORT=none oder erhöhe max. Ausgabetokens."
+                    f"Empty response (finish_reason=length): Model spent all output tokens "
+                    f"({completion_tokens}/{int(max_output_tokens)}) on internal Reasoning. "
+                    "Set OPENROUTER_REASONING_EFFORT=none or increase max output tokens."
                 )
             elif has_reasoning:
                 detail = (
-                    f"Antwort enthält nur Reasoning, aber keinen Textinhalt "
-                    f"(finish_reason={finish_reason or 'unbekannt'}, completion_tokens={completion_tokens})."
+                    f"Response contained only Reasoning with no text output "
+                    f"(finish_reason={finish_reason or 'unknown'}, completion_tokens={completion_tokens})."
                 )
             elif finish_reason:
                 detail = (
-                    f"Antwort enthält keinen nutzbaren Textinhalt "
+                    f"Response contained no usable text "
                     f"(finish_reason={finish_reason}, completion_tokens={completion_tokens})."
                 )
             else:
-                detail = "Antwort enthält keinen nutzbaren Textinhalt."
+                detail = "Response contained no usable text."
             raise ProviderError(
                 detail,
                 prompt_tokens=prompt_tokens,

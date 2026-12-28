@@ -11,7 +11,7 @@ export function showToast(message, type = "info", durationMs = 4200) {
   el.className = `toast toast-${type}`;
   const iconName =
     type === "success" ? "check" : type === "danger" ? "alertTriangle" : type === "warning" ? "alertTriangle" : "info";
-  el.innerHTML = `<span class="toast-icon">${icon(iconName, 15)}</span><span class="toast-text">${escapeHtml(message)}</span><button class="toast-close" type="button" aria-label="Schließen">${icon("x", 13)}</button>`;
+  el.innerHTML = `<span class="toast-icon">${icon(iconName, 15)}</span><span class="toast-text">${escapeHtml(message)}</span><button class="toast-close" type="button" aria-label="${escapeHtml(t("mod.close"))}">${icon("x", 13)}</button>`;
   const close = () => {
     el.classList.add("toast-out");
     window.setTimeout(() => el.remove(), 180);
@@ -42,7 +42,8 @@ function closeModal() {
  * Transparent live cost confirmation modal before continuing a paid experiment.
  * For demo runs, resolves immediately with { confirmed: true }.
  */
-export async function confirmLiveContinue(exp, extraCalls, actionLabel = "Fortsetzen") {
+export async function confirmLiveContinue(exp, extraCalls, actionLabel = null) {
+  const resolvedLabel = actionLabel || t("mod.continueAction");
   if (!exp || exp.mode !== "live") {
     return { confirmed: true, acknowledge: false };
   }
@@ -53,7 +54,7 @@ export async function confirmLiveContinue(exp, extraCalls, actionLabel = "Fortse
   const limit = Number(exp.max_cost_usd || 0);
   const remainingBudget = Math.max(0, limit - spent);
   const remainingHard = Math.max(0, hardCalls - Number(exp.calls_made || 0));
-  const truncated = extraCalls < agentCount && actionLabel.includes("Runde");
+  const truncated = extraCalls < agentCount && (resolvedLabel.includes("Round") || resolvedLabel.includes("Runde"));
 
   const agentModels = Array.from(state.agents.values())
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -62,7 +63,7 @@ export async function confirmLiveContinue(exp, extraCalls, actionLabel = "Fortse
     for (let i = 0; i < agentCount; i++) agentModels.push(exp.model);
   }
 
-  let estHtml = `<div class="modal-meta-row"><span>Geschätzte Zusatzkosten</span><span>Wird berechnet…</span></div>`;
+  let estHtml = `<div class="modal-meta-row"><span>${escapeHtml(t("mod.estAdd", { n: extraCalls }))}</span><span>${escapeHtml(t("mod.estLoading"))}</span></div>`;
   try {
     const est = await apiFetch("/api/estimate", {
       method: "POST",
@@ -76,15 +77,15 @@ export async function confirmLiveContinue(exp, extraCalls, actionLabel = "Fortse
     });
     const warnText = est.warning ? `<div class="alert alert-warning mt-2">${escapeHtml(est.warning)}</div>` : "";
     estHtml =
-      `<div class="modal-meta-row"><span>Geschätzte Zusatzkosten (${extraCalls} Aufrufe)</span><span class="mono">~${formatCost(est.typical_usd)} (max. ~${formatCost(est.max_usd)})</span></div>` +
+      `<div class="modal-meta-row"><span>${escapeHtml(t("mod.estAdd", { n: extraCalls }))}</span><span class="mono">${escapeHtml(t("mod.estRange", { typ: formatCost(est.typical_usd), max: formatCost(est.max_usd) }))}</span></div>` +
       warnText;
   } catch (err) {
-    estHtml = `<div class="alert alert-warning mt-2">Kostenschätzung nicht verfügbar: ${escapeHtml(err.message)}</div>`;
+    estHtml = `<div class="alert alert-warning mt-2">${escapeHtml(t("cr.estError", { msg: err.message }))}</div>`;
   }
 
   return new Promise((resolve) => {
     const truncWarn = truncated
-      ? `<div class="alert alert-warning mt-2">Hinweis: Das Hard-Limit (${hardCalls} Aufrufe) begrenzt diese Fortsetzung auf <strong>${extraCalls}</strong> von ${agentCount} Agenten-Aufrufen (noch ${remainingHard} übrig).</div>`
+      ? `<div class="alert alert-warning mt-2">${t("mod.hardLimitWarn", { hard: hardCalls, extra: extraCalls, agents: agentCount, rem: remainingHard })}</div>`
       : "";
 
     const root = openModal(`
@@ -95,7 +96,7 @@ export async function confirmLiveContinue(exp, extraCalls, actionLabel = "Fortse
       <div class="modal-body">
         <p class="modal-lead">${t("mod.liveLead")}</p>
         <div class="modal-stats">
-          <div class="modal-meta-row"><span>${escapeHtml(t("mod.action"))}</span><span>${escapeHtml(actionLabel)} (+${extraCalls})</span></div>
+          <div class="modal-meta-row"><span>${escapeHtml(t("mod.action"))}</span><span>${escapeHtml(resolvedLabel)} (+${extraCalls})</span></div>
           <div class="modal-meta-row"><span>${escapeHtml(t("mod.spent"))}</span><span class="mono">${formatCost(spent)} / $${limit.toFixed(2)}</span></div>
           <div class="modal-meta-row"><span>${escapeHtml(t("mod.remaining"))}</span><span class="mono accent-ok">${formatCost(remainingBudget)}</span></div>
           ${estHtml}

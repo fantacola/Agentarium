@@ -50,8 +50,8 @@ export function syncPerAgentModelRows(forceModels = null) {
 
   const pInfo = formatModelPriceShort($("exp-model").value);
   $("single-model-price").textContent = pInfo.unknown
-    ? "Preis unbekannt — bei Live-Lauf vorab prüfen."
-    : `Preis: ${pInfo.text} (In / Out)`;
+    ? t("cr.priceUnknown")
+    : t("cr.priceLabel", { p: pInfo.text });
 
   if (!enabled) return;
 
@@ -168,8 +168,8 @@ export async function updateCostEstimate() {
       });
       const sp = formatModelPriceShort($("exp-model").value);
       $("single-model-price").textContent = sp.unknown
-        ? "Preis unbekannt — bei Live-Lauf vorab prüfen."
-        : `Preis: ${sp.text} (In / Out)`;
+        ? t("cr.priceUnknown")
+        : t("cr.priceLabel", { p: sp.text });
     }
     const cls = est.severity === "danger" ? "est-danger" : est.severity === "warning" ? "est-warning" : "est-ok";
     box.className = `cost-estimate ${cls}`;
@@ -182,12 +182,11 @@ export async function updateCostEstimate() {
       .join(" · ");
     const warnHtml = est.warning ? `<div class="est-warn">${icon("alertTriangle", 13)} ${escapeHtml(est.warning)}</div>` : "";
     box.innerHTML =
-      `<div>Geschätzt: <strong>~$${Number(est.typical_usd).toFixed(4)}</strong> ` +
-      `(Max. ca. $${Number(est.max_usd).toFixed(4)}) · Schwelle: $${Number(est.max_cost_usd).toFixed(2)}</div>` +
+      `<div>${t("cr.estPrefix", { typ: Number(est.typical_usd).toFixed(4), max: Number(est.max_usd).toFixed(4), lim: Number(est.max_cost_usd).toFixed(2) })}</div>` +
       `<div class="est-breakdown">${escapeHtml(breakdown)}</div>${warnHtml}`;
   } catch (err) {
     box.className = "cost-estimate est-warning";
-    box.textContent = `Kostenschätzung nicht verfügbar: ${err.message}`;
+    box.textContent = t("cr.estError", { msg: err.message });
   }
 }
 
@@ -201,11 +200,11 @@ export function updateSandboxHint() {
     const isLive = $("mode-live") && $("mode-live").checked;
     if (isLive) {
       hintEl.textContent = state.config.web_research_enabled
-        ? `Live-Web-Recherche aktiv (nur HTTPS-GET, max. ${maxReq} Abrufe, SSRF-Schutz). Allowlist: ${domains}`
-        : "Live-Web-Recherche gesperrt (WEB_RESEARCH_ENABLED=false in .env). Im Demo-Modus offline simuliert.";
+        ? t("cr.webLiveOn", { max: maxReq, domains })
+        : t("cr.webLiveOff");
     } else {
-      const liveTag = state.config.web_research_enabled ? "im Live-Modus freigegeben" : "im Live-Modus gesperrt";
-      hintEl.textContent = `Demo-Modus: 100 % offline simuliert (max. ${maxReq} Abrufe; ${liveTag}). Allowlist: ${domains}`;
+      const liveTag = t(state.config.web_research_enabled ? "cr.webLiveEnabledTag" : "cr.webLiveDisabledTag");
+      hintEl.textContent = t("cr.webDemo", { max: maxReq, live: liveTag, domains });
     }
     return;
   }
@@ -376,7 +375,7 @@ export function fillDefaultExperiment() {
 
 export function loadExperimentIntoForm(exp) {
   if (!exp) return;
-  $("exp-title").value = `${exp.title} (Kopie)`;
+  $("exp-title").value = `${exp.title} ${t("cr.copySuffix")}`;
   $("exp-prompt").value = exp.prompt || "";
   $("exp-agents").value = exp.agent_count || 4;
   $("exp-calls").value = exp.max_calls || 12;
@@ -406,7 +405,7 @@ export function loadExperimentIntoForm(exp) {
   syncAgentBriefingRows();
   updateModeIndicator();
   showFormError("");
-  showToast("Experiment als Vorlage geladen.", "info");
+  showToast(t("cr.copiedToast"), "info");
 }
 
 export function refreshLocalizedCreateControls() {
@@ -539,8 +538,8 @@ export function bindCreateEvents({ onExperimentStarted }) {
   $("exp-model").addEventListener("input", () => {
     const p = formatModelPriceShort($("exp-model").value);
     $("single-model-price").textContent = p.unknown
-      ? "Preis unbekannt — bei Live-Lauf vorab prüfen."
-      : `Preis: ${p.text} (In / Out)`;
+      ? t("cr.priceUnknown")
+      : t("cr.priceLabel", { p: p.text });
     scheduleCostEstimate();
   });
   $("exp-agents").addEventListener("input", () => {

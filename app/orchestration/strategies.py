@@ -191,7 +191,7 @@ class SequentialStrategy(ExecutionStrategy):
                         sender="System",
                         recipient=None,
                         kind="system",
-                        content=f"{agent_name}: Patch für „{saved_sec['title']}“ fand die gesuchte Textstelle nicht (Abschnitt unverändert).",
+                        content=f"{agent_name}: Patch for \"{saved_sec['title']}\" did not match target text (section unchanged).",
                     )
                     ctx.event_bus.publish(exp_id, "message", sys_doc_msg)
                     continue
@@ -370,10 +370,10 @@ class SequentialStrategy(ExecutionStrategy):
                     final_status = "stopped" if reason == "user_stopped" else "completed"
                     if reason == "missing_cost_report":
                         final_status = "error"
-                        error_message = "Fehlende oder ungültige Kostenrückmeldung vom Provider — aus Sicherheitsgründen gestoppt."
+                        error_message = "Missing or invalid cost report from provider — stopped for safety."
                     elif reason == "cost_limit_reached":
                         final_status = "stopped"
-                        error_message = f"Lokale Kostenschwelle erreicht (${exp_state['total_cost_usd']:.4f} / ${exp_state['max_cost_usd']:.4f})."
+                        error_message = f"Local cost limit reached (${exp_state['total_cost_usd']:.4f} / ${exp_state['max_cost_usd']:.4f})."
                     return final_status, stop_reason, error_message
 
                 agent_name = agent_snapshot["name"]
@@ -387,7 +387,7 @@ class SequentialStrategy(ExecutionStrategy):
                     exp_id,
                     agent_name,
                     status="thinking",
-                    status_note=f"Überlegt in Runde {round_num}…",
+                    status_note=f"Thinking in Round {round_num}…",
                     last_active_at=utc_now_iso(),
                 )
                 exp_state = ctx.db.update_experiment(exp_id, active_agent=agent_name, next_agent_index=agent_index)
@@ -540,7 +540,7 @@ class SequentialStrategy(ExecutionStrategy):
                     reported_cost_usd=result.reported_cost_usd,
                     latency_ms=result.latency_ms,
                     status=call_status,
-                    error_message=("Provider hat kein usage.cost gemeldet." if cost_missing else None),
+                    error_message=("Provider did not return usage.cost." if cost_missing else None),
                 )
                 ctx.event_bus.publish(exp_id, "call", call_row)
 
@@ -566,8 +566,8 @@ class SequentialStrategy(ExecutionStrategy):
                     allowed_tools=cur_allowed_tools if cur_allowed_tools else set(),
                 )
                 status_note_final = parsed.status_note
-                if result.finish_reason == "length" and "Tokenlimit" not in status_note_final:
-                    status_note_final = f"{status_note_final[:140]} [⚠ Tokenlimit]"
+                if result.finish_reason == "length" and "Token limit" not in status_note_final:
+                    status_note_final = f"{status_note_final[:140]} [⚠ Token limit]"
 
                 notes_before = str(current_agent.get("working_notes") or "")
                 next_turn_num = int(current_agent.get("turns_completed", 0)) + 1
@@ -688,7 +688,7 @@ class SequentialStrategy(ExecutionStrategy):
                         return (
                             "error",
                             "missing_cost_report",
-                            "Provider hat keine gültige Kostenrückmeldung (usage.cost) geliefert. Aus Sicherheitsgründen sofort gestoppt.",
+                            "Provider did not return a valid cost report (usage.cost). Stopped immediately for safety.",
                         )
                     if after_reason == "cost_limit_reached":
                         total_c = float((exp_state or {}).get("total_cost_usd", 0.0))
@@ -696,7 +696,7 @@ class SequentialStrategy(ExecutionStrategy):
                         return (
                             "stopped",
                             "cost_limit_reached",
-                            f"Lokale Kostenschwelle erreicht (${total_c:.4f} / ${max_c:.4f}). Bereits laufende Anfragen können noch abgerechnet werden.",
+                            f"Local cost limit reached (${total_c:.4f} / ${max_c:.4f}). In-flight requests may still be billed.",
                         )
                     if after_reason == "user_stopped":
                         return "stopped", "user_stopped", None
@@ -722,9 +722,9 @@ class SequentialStrategy(ExecutionStrategy):
                             ctx.resume_event.clear()
                             ctx.is_paused = True
                             ctx.pause_reason = (
-                                f"Manueller Modus: Zug von {agent_name} abgeschlossen — wähle „+1 Zug“ oder einen Agenten."
+                                f"Manual mode: {agent_name}'s turn finished — click \"+1 Turn\" or pick an agent."
                                 if exec_mode == "manual"
-                                else f"Zug von {agent_name} abgeschlossen (Einzelschritt)."
+                                else f"{agent_name}'s turn finished (single step)."
                             )
                             ctx.event_bus.publish(exp_id, "experiment", _enrich_runtime_exp(cur_state, ctx, all_agents))
                             if await _wait_if_paused(ctx):
@@ -769,7 +769,7 @@ class SequentialStrategy(ExecutionStrategy):
                     ctx.resume_event.clear()
                     ctx.is_paused = True
                     ctx.pause_reason = (
-                        f"Runde {round_num} beendet — bereit für den nächsten Schritt, eine Nachricht oder „Weiter“."
+                        f"Round {round_num} finished — ready for next step, a human message, or \"Resume\"."
                     )
                     if not was_step_round:
                         sys_pause_msg = ctx.db.add_message(

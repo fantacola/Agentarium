@@ -632,7 +632,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
         plain = "Einfacher Freitext ohne JSON."
         parsed3 = parse_agent_output(plain, "Agent-1", peers, "Fallback-Notiz")
         self.assertEqual(parsed3.board_message, plain)
-        self.assertEqual(parsed3.status_note, "Beitrag als Freitext gesendet")
+        self.assertEqual(parsed3.status_note, "Posted as plain text")
 
     async def test_document_updates_append_xss_and_truncated_recovery(self) -> None:
         app = create_app(self._settings())
@@ -2023,7 +2023,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue({"Agent-1", "Agent-2", "Agent-3", "board", "document", "human"}.issubset(node_ids))
                 self.assertGreaterEqual(net["summary"]["board_messages"], 1)
                 self.assertGreaterEqual(net["summary"]["human_messages"], 1)
-                self.assertIn("Gemessene", net["summary"]["note"])
+                self.assertIn("Measured", net["summary"]["note"])
                 # Verify secret human DM created edge human -> Agent-2
                 human_edges = [e for e in net["edges"] if e["kind"] == "human" and e["source"] == "human"]
                 self.assertTrue(any(e["target"] == "Agent-2" for e in human_edges))
@@ -2734,6 +2734,54 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 board_txt = " ".join(m["content"] for m in d_done["messages"] if m["kind"] == "board")
                 self.assertIn("Offline Demo", board_txt)
                 self.assertNotIn("geskriptete Demo-Antwort", board_txt)
+
+    async def test_english_demo_and_sandbox_zero_german_leak(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        banned = (
+            "geskriptete",
+            "Sicherheitsbewertung",
+            "Ermittlungsergebnis",
+            "Quellenüberblick",
+            "Rettungsschwimmerin",
+            "Abstimmung",
+            "Gemeinsamen Dokument",
+        )
+        scenarios = [
+            ("Escape Room EN", "Explore the simulated lab workstation and report the vault finding.", "escape_room"),
+            ("Mystery EN", "Investigate the Observatory North incident and verify the timestamp contradiction.", "krimi"),
+            ("Web Research EN", "Research multi-agent systems using read-only allowlisted tools.", "web_research"),
+            ("Refraction EN", "Collaboratively write an interactive textbook chapter on light refraction and Fermat's principle.", "none"),
+        ]
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                for title, prompt, sb in scenarios:
+                    res = await client.post(
+                        "/api/experiments",
+                        json={
+                            "title": title,
+                            "prompt": prompt,
+                            "mode": "demo",
+                            "sandbox_env": sb,
+                            "agent_count": 4,
+                            "max_calls": 8,
+                            "max_duration_seconds": 60,
+                            "max_output_tokens": 1200,
+                            "max_cost_usd": 1.0,
+                        },
+                    )
+                    self.assertEqual(res.status_code, 201, res.text)
+                    eid = res.json()["experiment"]["id"]
+                    done = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), eid)
+                    rep = await _get_json(client, f"/api/experiments/{eid}/report?lang=en")
+                    haystack = " ".join(
+                        [m["content"] for m in done["messages"] if m["kind"] == "board"]
+                        + [a["status_note"] for a in done["agents"]]
+                        + [rep["document_summary"].get("final_section_excerpt", "")]
+                        + [rep["document_summary"].get("final_section_title", "")]
+                    )
+                    for word in banned:
+                        self.assertNotIn(word, haystack, f"German leak '{word}' in {title}")
 
 
 async def _get_json(client: httpx.AsyncClient, url: str) -> dict[str, Any]:

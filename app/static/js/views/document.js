@@ -35,7 +35,7 @@ export async function loadAndRenderReport() {
   const container = $("report-content");
   if (!container) return;
   if (!state.currentExpId) {
-    container.innerHTML = `<div class="empty-card">${icon("fileText", 28)}<p>Wähle ein Experiment aus der Übersicht, um die automatische Auswertung zu sehen.</p></div>`;
+    container.innerHTML = `<div class="empty-card">${icon("fileText", 28)}<p>${escapeHtml(t("rep.empty"))}</p></div>`;
     return;
   }
 
@@ -266,12 +266,12 @@ export async function loadAndRenderReport() {
                 <div class="tl-label">${escapeHtml(ev.label)}</div>
                 <div class="tl-detail">${escapeHtml(ev.detail || "")}</div>
               </div>
-              ${clickable ? `<span class="tl-link">Zeigen →</span>` : ""}
+              ${clickable ? `<span class="tl-link">${escapeHtml(t("rep.show"))}</span>` : ""}
             </div>
           `;
         })
         .join("")
-    : `<p class="muted-text">Noch keine Ereignisse.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("rep.noEvents"))}</p>`;
 
   const dmPairsHtml = dmPairs.length
     ? dmPairs
@@ -280,7 +280,7 @@ export async function loadAndRenderReport() {
             `<span class="dm-pair-chip"><span class="mono">${escapeHtml(p.source)} → ${escapeHtml(p.target)}</span> <strong>${p.count}×</strong></span>`
         )
         .join("")
-    : `<p class="muted-text">Keine privaten Direktnachrichten in diesem Lauf.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("rep.noDms"))}</p>`;
 
   const roundsChartHtml = rounds.length
     ? rounds
@@ -291,7 +291,7 @@ export async function loadAndRenderReport() {
           return `
             <div class="rb-row">
               <span class="rb-label mono">R${r.round_num}</span>
-              <div class="rb-track" title="Brett: ${r.board}, Privat: ${r.direct}, Dok: ${r.doc_updates}">
+              <div class="rb-track" title="${escapeHtml(t("rep.barTooltip", { b: r.board, d: r.direct, doc: r.doc_updates }))}">
                 <div class="rb-seg rb-board" style="width:${bPct}%"></div>
                 <div class="rb-seg rb-dm" style="width:${dPct}%"></div>
               </div>
@@ -300,7 +300,7 @@ export async function loadAndRenderReport() {
           `;
         })
         .join("")
-    : `<p class="muted-text">Keine Rundendaten vorhanden.</p>`;
+    : `<p class="muted-text">${escapeHtml(t("rep.noRounds"))}</p>`;
 
   const agentRows = agents
     .map(
@@ -429,7 +429,7 @@ export function renderDocumentView() {
   if (btnExpJson) btnExpJson.disabled = !hasExp;
   if (btnExpMd) btnExpMd.disabled = !hasExp;
   if (btnReportHtml) btnReportHtml.disabled = !hasExp;
-  if (titleEl) titleEl.textContent = state.currentExp ? state.currentExp.title : "Auswertung & Dokument";
+  if (titleEl) titleEl.textContent = state.currentExp ? state.currentExp.title : t("nav.document");
 
   const sections = state.documentSections || [];
   const totalWords = sections.reduce(
@@ -445,7 +445,7 @@ export function renderDocumentView() {
   if (btnHtml) btnHtml.disabled = sections.length === 0;
 
   if (!sections.length) {
-    view.innerHTML = `<div class="empty-card">${icon("fileText", 28)}<p>Noch keine Abschnitte im Gemeinsamen Dokument. Sobald Agenten echte Inhalte speichern, erscheint hier das fertige Dokument.</p></div>`;
+    view.innerHTML = `<div class="empty-card">${icon("fileText", 28)}<p>${escapeHtml(t("doc.empty"))}</p></div>`;
   } else if (state.docViewMode === "raw") {
     const rawMd = sections.map((s) => `## ${s.title}\n\n${s.content}`).join("\n\n");
     view.innerHTML = `<pre class="doc-raw">${escapeHtml(rawMd)}</pre>`;
@@ -470,7 +470,7 @@ export function renderDocumentView() {
               <h3 class="doc-sec-title">${escapeHtml(s.title)}</h3>
               <div class="doc-sec-meta-wrap">
                 <span class="doc-sec-meta">${escapeHtml(s.author)} · v${Number(s.version || 1)} · ${words} W.</span>
-                <button class="icon-btn icon-btn-sm" data-copy-sec="${idx}" title="Abschnitt kopieren" type="button">${icon("copy", 13)}</button>
+                <button class="icon-btn icon-btn-sm" data-copy-sec="${idx}" title="${escapeHtml(t("doc.copySection"))}" type="button">${icon("copy", 13)}</button>
               </div>
             </div>
             <div class="doc-body">${renderSafeMarkdown(cleanedContent)}</div>

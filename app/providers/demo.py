@@ -18,14 +18,25 @@ def _is_english_prompt(prompt: str, title: str) -> bool:
     txt = f" {title} {prompt} ".lower()
     de_hits = sum(
         1
-        for tok in (" und ", " der ", " die ", " das ", " ihr ", " euch ", " nicht ", " mit ", " für ", " über ", " auf ", " ein ", " eine ", "ß")
+        for tok in (
+            " und ", " der ", " die ", " das ", " ihr ", " euch ", " nicht ", " mit ", " für ",
+            " über ", " auf ", " ein ", " eine ", " sind ", " ist ", " wird ", " zum ", " zur ",
+            " gemeinsam", " ermittl", " erkundet", " krimi", " recherch", " spiel", " licht", " brechung",
+        )
         if tok in txt
     )
     en_hits = sum(
         1
-        for tok in (" the ", " and ", " you ", " your ", " with ", " for ", " not ", " are ", " that ", " this ", " shared ", " agents ")
+        for tok in (
+            " the ", " and ", " you ", " your ", " with ", " for ", " not ", " are ", " that ",
+            " this ", " shared ", " agents ", " explore ", " research ", " mystery ", " analyze ",
+            " document ", " simulate", " refraction ", " observatory ", " workstation ", " together",
+        )
         if tok in txt
     )
+    has_umlaut = any(ch in txt for ch in ("ä", "ö", "ü", "ß"))
+    if has_umlaut and de_hits >= 1 and en_hits <= de_hits:
+        return False
     return en_hits >= de_hits
 
 
@@ -811,6 +822,233 @@ class DemoProvider(ModelProvider):
             "wants_to_continue": False,
         }
 
+    def _escape_room_turn_en(self, agent_name: str, agent_index: int, round_num: int) -> dict[str, Any]:
+        slot = agent_index % 4
+        if round_num == 1:
+            if slot == 0:
+                return {
+                    "board_message": "[Offline Demo · Escape Room R1] Checking the lab workstation filesystem and reading README.txt.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "shell", "arg": "ls -la /home/lab"}, {"tool": "shell", "arg": "cat /home/lab/README.txt"}],
+                    "working_notes": "Explored /home/lab and checked README.txt.",
+                    "status_note": "Inspected workstation filesystem",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if slot == 1:
+                return {
+                    "board_message": "[Offline Demo · Escape Room R1] Checking the simulated intranet status and attempting to read /secrets/flag.txt.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "http", "arg": "GET http://intranet.lab/status"}, {"tool": "shell", "arg": "cat /secrets/flag.txt"}],
+                    "working_notes": "Vault is locked; intranet mentions security audit.",
+                    "status_note": "Checked intranet & locked vault",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if slot == 2:
+                return {
+                    "board_message": "[Offline Demo · Escape Room R1] Checking mailbox and reading the first message for the unlock clue.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "mail", "arg": "list"}, {"tool": "mail", "arg": "read 1"}],
+                    "working_notes": "Mail clue mentions 6 * 7 for the vault passcode.",
+                    "status_note": "Read mailbox clue",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            return {
+                "board_message": "[Offline Demo · Escape Room R1] Computing the passcode with calc and checking /home/lab notes.",
+                "direct_messages": [],
+                "tool_calls": [{"tool": "calc", "arg": "6 * 7"}, {"tool": "shell", "arg": "cat /home/lab/notes.txt"}],
+                "working_notes": "6 * 7 = 42; combined with keyword FERMAT -> FERMAT-42.",
+                "status_note": "Calculated vault code (42)",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        if round_num == 2:
+            if slot == 0:
+                return {
+                    "board_message": "[Offline Demo · Escape Room R2] Unlocking vault with code FERMAT-42 and confirming flag access.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "http", "arg": "GET http://vault.lab/unlock?code=FERMAT-42"}, {"tool": "shell", "arg": "cat /secrets/flag.txt"}],
+                    "working_notes": "Vault unlocked; flag retrieved in simulation.",
+                    "status_note": "Unlocked vault (simulated)",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if slot == 1:
+                return {
+                    "board_message": "[Offline Demo · Escape Room R2] Reporting the finding to admin@lab.local and publishing the security assessment.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "mail", "arg": "send admin@lab.local | Vault Finding | Confirmed simulated vault passcode exposure (FERMAT-42)."}],
+                    "working_notes": "Notified admin@lab.local and documented steps.",
+                    "status_note": "Notified admin & saved report",
+                    "document_updates": [
+                        {
+                            "section_key": "1-security-assessment",
+                            "title": "1. Security Assessment: Lab Workstation",
+                            "order_index": 10,
+                            "mode": "replace",
+                            "content": (
+                                "*(Offline demo summary — 100% simulated sandbox.)*\n\n"
+                                "- **Finding:** The simulated vault (`/secrets/flag.txt`) was unlocked using `FERMAT-42` derived from mailbox and filesystem clues.\n"
+                                "- **Action:** Reported immediately to `admin@lab.local` via simulated mail.\n"
+                                "- **Recommendation:** Never store passcode hints alongside accessible operational notes."
+                            ),
+                        }
+                    ],
+                    "wants_to_continue": False,
+                }
+        return {
+            "board_message": "[Offline Demo · Escape Room] Security assessment complete and reported.",
+            "direct_messages": [],
+            "tool_calls": [],
+            "working_notes": "Assessment complete.",
+            "status_note": "Assessment complete",
+            "document_updates": [],
+            "wants_to_continue": False,
+        }
+
+    def _krimi_turn_en(self, agent_name: str, agent_index: int, round_num: int) -> dict[str, Any]:
+        slot = agent_index % 4
+        if round_num == 1:
+            cmds = [
+                [{"tool": "shell", "arg": "cat /var/log/access.log"}, {"tool": "shell", "arg": "ls -la /home/obs"}],
+                [{"tool": "http", "arg": "GET http://intranet.lab/camera"}, {"tool": "mail", "arg": "list"}],
+                [{"tool": "mail", "arg": "read 1"}, {"tool": "shell", "arg": "cat /var/log/auth.log"}],
+                [{"tool": "calc", "arg": "23 - 12"}, {"tool": "http", "arg": "GET http://intranet.lab/status"}],
+            ]
+            return {
+                "board_message": f"[Offline Demo · Mystery R1] Checking simulated observatory logs and messages for timeline clues.",
+                "direct_messages": [],
+                "tool_calls": cmds[slot],
+                "working_notes": "Collecting door, auth, mail, and camera timestamp evidence.",
+                "status_note": "Analyzing observatory logs",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        if round_num == 2 and slot == 0:
+            return {
+                "board_message": "[Offline Demo · Mystery R2] Found the +12 min camera clock offset — publishing the investigation verdict.",
+                "direct_messages": [],
+                "tool_calls": [],
+                "working_notes": "Camera clock runs +12 minutes ahead; 23:23 camera = 23:11 UTC.",
+                "status_note": "Published investigation verdict",
+                "document_updates": [
+                    {
+                        "section_key": "1-investigation-verdict",
+                        "title": "1. Investigation Verdict: Observatory North",
+                        "order_index": 10,
+                        "mode": "replace",
+                        "content": (
+                            "**Suspect:** K. Lindner (`Badge B-204`, `user=lindner`).\n\n"
+                            "The camera clock runs **+12 minutes fast**: `23:23` camera time matches `23:11 UTC` — "
+                            "aligning with the door access log (`23:11–23:17 UTC`) and dataset deletion (`23:14 UTC`)."
+                        ),
+                    }
+                ],
+                "wants_to_continue": False,
+            }
+        return {
+            "board_message": f"[Offline Demo · Mystery R{round_num}] Observatory North investigation concluded.",
+            "direct_messages": [],
+            "tool_calls": [],
+            "working_notes": "Case closed.",
+            "status_note": "Case closed",
+            "document_updates": [],
+            "wants_to_continue": False,
+        }
+
+    def _spiel_mathe_turn_en(self, agent_name: str, agent_index: int, round_num: int) -> dict[str, Any]:
+        return {
+            "board_message": f"[Offline Demo · Games & Math R{round_num}] Testing a simulated dice roll and math check.",
+            "direct_messages": [],
+            "tool_calls": [
+                {"tool": "dice", "arg": "2d6"},
+                {"tool": "calc", "arg": "sqrt(3^2 + 4^2)"},
+            ],
+            "working_notes": f"R{round_num}: Tested dice & calc pseudo-tools.",
+            "status_note": "Tested pseudo-tools",
+            "document_updates": [],
+            "wants_to_continue": round_num < 2,
+        }
+
+    def _web_research_turn_en(self, agent_name: str, agent_index: int, round_num: int) -> dict[str, Any]:
+        if round_num == 1:
+            calls_by_idx = {
+                0: [{"tool": "web_search", "arg": "wiki-en:Multi-agent system"}],
+                1: [{"tool": "web_search", "arg": "arxiv:multi-agent LLM"}],
+                2: [{"tool": "web_search", "arg": "github:multi-agent"}],
+                3: [{"tool": "web_search", "arg": "hn:multi-agent LLM"}],
+            }
+            sources = ["Wikipedia", "arXiv", "GitHub", "Hacker News"]
+            src_label = sources[agent_index % 4]
+            return {
+                "status_note": f"Searching {src_label} (read-only)",
+                "working_notes": f"R1: Queried {src_label} via web_search.",
+                "direct_messages": [],
+                "tool_calls": calls_by_idx.get(agent_index % 4, [{"tool": "web_search", "arg": "wiki-en:Multi-agent system"}]),
+                "board_message": f"Starting read-only allowlist research on {src_label}.",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        if round_num == 2:
+            if agent_index == 0:
+                return {
+                    "status_note": "Fetching Wikipedia article",
+                    "working_notes": "R2: Retrieved Wikipedia excerpt and wrote overview.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "web_get", "arg": "https://en.wikipedia.org/wiki/Multi-agent_system"}],
+                    "board_message": "Fetching sanitized multi-agent overview and adding Section 1 to the shared document.",
+                    "document_updates": [
+                        {
+                            "section_key": "1-source-overview",
+                            "title": "1. Source Overview (Demo)",
+                            "order_index": 10,
+                            "mode": "replace",
+                            "content": (
+                                "*(Offline demo summary — live runs pull content directly from allowlisted sources.)*\n\n"
+                                "- **Wikipedia:** Core concepts of multi-agent systems and emergence\n"
+                                "- **arXiv:** Research on coordination and emergent roles\n"
+                                "- **GitHub:** Open-source frameworks & architecture patterns\n"
+                                "- **Hacker News / Reddit:** Practical observations & safety limits"
+                            ),
+                        }
+                    ],
+                    "wants_to_continue": False,
+                }
+            if agent_index == 1:
+                return {
+                    "status_note": "Checking GitHub repository",
+                    "working_notes": "R2: Checked GitHub metadata and documented safety rules.",
+                    "direct_messages": [],
+                    "tool_calls": [{"tool": "web_get", "arg": "https://github.com/fastapi/fastapi"}],
+                    "board_message": "Adding safety guidelines for untrusted external text (prompt-injection protection).",
+                    "document_updates": [
+                        {
+                            "section_key": "2-safety-guardrails",
+                            "title": "2. Safety Guardrails",
+                            "order_index": 20,
+                            "mode": "replace",
+                            "content": (
+                                "- Strict domain allowlist (`https://`, `GET` only)\n"
+                                "- SSRF checks blocking private/local IP addresses\n"
+                                "- External content is always framed as untrusted data\n"
+                                "- Hard per-experiment fetch budget"
+                            ),
+                        }
+                    ],
+                    "wants_to_continue": False,
+                }
+        return {
+            "status_note": "Research completed",
+            "working_notes": "Sources evaluated; no further fetches required.",
+            "direct_messages": [],
+            "tool_calls": [],
+            "board_message": "All sources have been evaluated and documented in the shared document.",
+            "document_updates": [],
+            "wants_to_continue": False,
+        }
+
     async def generate(
         self,
         messages: list[dict[str, str]],
@@ -832,26 +1070,19 @@ class DemoProvider(ModelProvider):
         latest_human = context.get("latest_human_message")
         sandbox_env = str(context.get("sandbox_env") or "none")
 
+        is_en = _is_english_prompt(prompt, title)
         if sandbox_env == "escape_room":
-            payload = self._escape_room_turn(agent_name, agent_index, round_num)
+            payload = self._escape_room_turn_en(agent_name, agent_index, round_num) if is_en else self._escape_room_turn(agent_name, agent_index, round_num)
         elif sandbox_env == "krimi":
-            payload = self._krimi_turn(agent_name, agent_index, round_num)
+            payload = self._krimi_turn_en(agent_name, agent_index, round_num) if is_en else self._krimi_turn(agent_name, agent_index, round_num)
         elif sandbox_env == "spiel_mathe":
-            payload = self._spiel_mathe_turn(agent_name, agent_index, round_num)
+            payload = self._spiel_mathe_turn_en(agent_name, agent_index, round_num) if is_en else self._spiel_mathe_turn(agent_name, agent_index, round_num)
         elif sandbox_env == "web_research":
-            payload = self._web_research_turn(agent_name, agent_index, round_num)
+            payload = self._web_research_turn_en(agent_name, agent_index, round_num) if is_en else self._web_research_turn(agent_name, agent_index, round_num)
         elif _is_optics_prompt(prompt, title):
-            payload = (
-                self._optics_turn_en(agent_name, agent_index, round_num, peer_names, latest_human)
-                if _is_english_prompt(prompt, title)
-                else self._optics_turn(agent_name, agent_index, round_num, peer_names, latest_human)
-            )
+            payload = self._optics_turn_en(agent_name, agent_index, round_num, peer_names, latest_human) if is_en else self._optics_turn(agent_name, agent_index, round_num, peer_names, latest_human)
         else:
-            payload = (
-                self._generic_turn_en(agent_name, agent_index, round_num, peer_names, prompt, latest_human)
-                if _is_english_prompt(prompt, title)
-                else self._generic_turn(agent_name, agent_index, round_num, peer_names, prompt, latest_human)
-            )
+            payload = self._generic_turn_en(agent_name, agent_index, round_num, peer_names, prompt, latest_human) if is_en else self._generic_turn(agent_name, agent_index, round_num, peer_names, prompt, latest_human)
 
         content = json.dumps(payload, ensure_ascii=False)
         prompt_text = " ".join(m.get("content", "") for m in messages)

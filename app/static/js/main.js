@@ -226,13 +226,13 @@ async function refreshKeyBalance(force = false) {
       const ratio = lim > 0 ? rem / lim : 0;
       el.classList.add(ratio <= 0.1 || rem <= 0.1 ? "balance-danger" : ratio <= 0.25 ? "balance-warn" : "balance-ok");
       el.textContent = `$${rem.toFixed(2)} / $${lim.toFixed(2)}`;
-      el.title = `OpenRouter Key-Rest · Verbraucht: $${usage.toFixed(4)} · Lokal: $${localSpend.toFixed(4)} (${runs} Läufe)`;
+      el.title = t("lv.keyTooltip", { u: usage.toFixed(4), l: localSpend.toFixed(4), n: runs });
     } else if (data.available && data.usage_usd != null) {
       el.classList.add("balance-warn");
-      el.textContent = `$${Number(data.usage_usd).toFixed(2)} genutzt`;
+      el.textContent = t("lv.keyUsed", { u: Number(data.usage_usd).toFixed(2) });
     } else {
       el.classList.add("balance-warn");
-      el.textContent = `Lokal: $${localSpend.toFixed(2)}`;
+      el.textContent = t("lv.keyLocal", { l: localSpend.toFixed(2) });
     }
   } catch {
     el.classList.add("hidden");
@@ -280,7 +280,7 @@ async function selectExperiment(expId, { switchToLive = true } = {}) {
     if (switchToLive) setView("live");
   } catch (err) {
     if (reqSeq !== state.selectRequestSeq) return;
-    showToast(`Experiment konnte nicht geladen werden: ${err.message}`, "danger");
+    showToast(t("lv.loadFailed", { msg: err.message }), "danger");
   }
 }
 
@@ -328,7 +328,7 @@ function bindGlobalEvents() {
     state.density = state.density === "compact" ? "comfortable" : "compact";
     savePrefs();
     applyLayoutState();
-    showToast(`Ansicht: ${state.density === "compact" ? "Kompakt" : "Komfortabel"}`, "info", 1800);
+    showToast(t("lv.densityToast", { mode: state.density === "compact" ? "Compact" : "Comfortable" }), "info", 1800);
   });
 
   // Keyboard shortcuts (ignored while typing inside form controls)
@@ -495,7 +495,7 @@ async function init() {
       setView("create");
     }
   } catch (err) {
-    showToast(`Initialisierung fehlgeschlagen: ${err.message}`, "danger", 8000);
+    showToast(t("lv.initFailed", { msg: err.message }), "danger", 8000);
   }
 
   state.timerHandle = window.setInterval(updateRuntimeClock, 1000);

@@ -274,31 +274,31 @@ class ModelCatalog:
         severity = "ok"
         if unknown_models:
             severity = "warning"
-            warning = f"Preis unbekannt für: {', '.join(unknown_models)}. Bitte niedrige Kostenschwelle setzen."
+            warning = f"Price unknown for: {', '.join(unknown_models)}. Please set a low cost limit."
         elif typical_total > limit_usd * 0.9:
             severity = "danger"
             warning = (
-                f"Geschätzte typische Kosten (~${typical_total:.4f}) liegen sehr nah an oder über "
-                f"deiner Kostenschwelle (${limit_usd:.2f})."
+                f"Estimated typical cost (~${typical_total:.4f}) is very close to or above "
+                f"your cost limit (${limit_usd:.2f})."
             )
         elif max_total > limit_usd or max_total > 2.0:
             severity = "warning"
             warning = (
-                f"Im Worst-Case (volle Kontext- & Ausgabetokens) könnten bis ca. ${max_total:.4f} anfallen "
-                f"(deine Schwelle: ${limit_usd:.2f})."
+                f"Worst-case cost (full context & output tokens) could reach ~${max_total:.4f} "
+                f"(your limit: ${limit_usd:.2f})."
             )
         elif typical_total > limit_usd * 0.6:
             severity = "warning"
             warning = (
-                f"Typische Kosten (~${typical_total:.4f}) nutzen über 60 % deiner Schwelle (${limit_usd:.2f})."
+                f"Typical cost (~${typical_total:.4f}) uses over 60% of your limit (${limit_usd:.2f})."
             )
 
         mandatory_models = [e["model"] for e in per_agent_acc if e["reasoning_mandatory"]]
         if mandatory_models and severity == "ok":
             severity = "warning"
             warning = (
-                f"Hinweis: Pflicht-Reasoning aktiv bei {', '.join(sorted(set(mandatory_models)))} "
-                "(nutzt automatisch effort=low statt aus)."
+                f"Note: Mandatory reasoning is active on {', '.join(sorted(set(mandatory_models)))} "
+                "(automatically uses effort=low instead of disabled)."
             )
 
         return {

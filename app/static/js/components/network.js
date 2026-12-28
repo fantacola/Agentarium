@@ -281,7 +281,7 @@ export function renderNetwork() {
 
   if (!state.currentExp || state.agents.size === 0) {
     stopAllAnimations();
-    wrap.innerHTML = `<div class="empty-state">Kein Experiment geladen. Starte ein Experiment, um das Kommunikationsnetzwerk live zu beobachten.</div>`;
+    wrap.innerHTML = `<div class="empty-state">${escapeHtml(t("net.empty"))}</div>`;
     if (summaryEl) summaryEl.textContent = "";
     lastGraph = { nodes: new Map(), edges: [] };
     lastPulseLayer = null;
@@ -460,8 +460,15 @@ export function animateMessagePulse(msg) {
     srcId = rec;
     dstId = "tools";
     pulseKind = "tool";
-  } else if (k === "system" && s === "System" && content.includes(" hat Abschnitt ")) {
-    srcId = content.split(" hat Abschnitt ", 1)[0].trim();
+  } else if (
+    m.event_type === "doc_update" ||
+    m.event_type === "doc_delete" ||
+    (k === "system" && s === "System" && content.includes(" hat Abschnitt "))
+  ) {
+    srcId =
+      (m.event_type === "doc_update" || m.event_type === "doc_delete") && rec && lastGraph.nodes.has(rec)
+        ? rec
+        : content.split(" hat Abschnitt ", 1)[0].trim();
     dstId = "document";
     pulseKind = "document";
   }
@@ -536,7 +543,14 @@ export function replayRecentPulses() {
   const pool =
     maxRound != null ? state.messages.filter((m) => Number(m.round_num || 0) <= Number(maxRound)) : state.messages;
   const interesting = pool
-    .filter((m) => m.kind !== "system" || m.sender === "Tool" || String(m.content || "").includes(" hat Abschnitt "))
+    .filter(
+      (m) =>
+        m.kind !== "system" ||
+        m.sender === "Tool" ||
+        m.event_type === "doc_update" ||
+        m.event_type === "doc_delete" ||
+        String(m.content || "").includes(" hat Abschnitt ")
+    )
     .slice(-14);
   interesting.forEach((m, idx) => {
     const t = window.setTimeout(() => animateMessagePulse(m), idx * 240);

@@ -10,34 +10,34 @@ export const AGENT_COLORS = [
 ];
 
 export const STATUS_LABELS = {
-  idle: "Bereit",
-  running: "Läuft",
-  paused: "Pausiert",
-  completed: "Abgeschlossen",
-  stopped: "Gestoppt",
-  error: "Fehler",
-  thinking: "Denkt nach…",
-  waiting: "Wartet",
+  idle: "Ready",
+  running: "Running",
+  paused: "Paused",
+  completed: "Completed",
+  stopped: "Stopped",
+  error: "Error",
+  thinking: "Thinking…",
+  waiting: "Waiting",
 };
 
 export const STOP_REASON_LABELS = {
-  user_stopped: "Manuell gestoppt",
-  max_calls_reached: "Aufrufgrenze erreicht",
-  duration_limit_reached: "Laufzeitlimit erreicht",
-  cost_limit_reached: "Kostenschwelle erreicht",
-  missing_cost_report: "Kostenrückmeldung fehlte",
-  provider_error: "Provider-Fehler (kein Retry)",
-  agents_converged: "Zyklus abgeschlossen",
-  stalled_no_progress: "Keine neuen Dokument-Fortschritte",
-  server_restarted: "Durch Neustart unterbrochen",
+  user_stopped: "Stopped manually",
+  max_calls_reached: "Call limit reached",
+  duration_limit_reached: "Runtime limit reached",
+  cost_limit_reached: "Cost limit reached",
+  missing_cost_report: "Missing cost report",
+  provider_error: "Provider error (no retry)",
+  agents_converged: "Cycle completed",
+  stalled_no_progress: "No new document progress",
+  server_restarted: "Interrupted by restart",
 };
 
 export const EXECUTION_MODE_LABELS = {
-  sequential: "Klassisch",
-  rotating: "Rotierend",
-  random: "Zufällig",
-  simultaneous: "Simultan",
-  manual: "Manuell",
+  sequential: "Classic",
+  rotating: "Rotating",
+  random: "Random",
+  simultaneous: "Simultaneous",
+  manual: "Manual",
 };
 
 const PREFS_KEY = "agentlab_ui_prefs_v2";
@@ -171,7 +171,7 @@ export function formatCost(cost) {
 export function getAgentColor(sender) {
   const agent = state.agents.get(sender);
   if (agent && agent.color) return agent.color;
-  if (sender === "Mensch") return "#3DD6A0";
+  if (sender === "Mensch" || sender === "Human") return "#3DD6A0";
   if (sender === "Tool") return "#5CC8FF";
   if (sender === "System") return "#929BAA";
   return "#8B83FF";

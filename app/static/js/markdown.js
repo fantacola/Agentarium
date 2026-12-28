@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 export function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -37,7 +39,7 @@ export function renderSafeMarkdown(mdText) {
       closeLists();
       closeTable();
       if (inCode) {
-        out.push(`<div class="code-wrap"><button class="btn-copy-code" type="button">Kopieren</button><pre><code>${escapeHtml(codeBuf.join("\n"))}</code></pre></div>`);
+        out.push(`<div class="code-wrap"><button class="btn-copy-code" type="button">${escapeHtml(t("doc.copy"))}</button><pre><code>${escapeHtml(codeBuf.join("\n"))}</code></pre></div>`);
         codeBuf = [];
         inCode = false;
       } else {
@@ -93,7 +95,7 @@ export function renderSafeMarkdown(mdText) {
     out.push(`<p>${renderInlineMd(escapeHtml(stripped))}</p>`);
   }
   if (inCode) {
-    out.push(`<div class="code-wrap"><button class="btn-copy-code" type="button">Kopieren</button><pre><code>${escapeHtml(codeBuf.join("\n"))}</code></pre></div>`);
+    out.push(`<div class="code-wrap"><button class="btn-copy-code" type="button">${escapeHtml(t("doc.copy"))}</button><pre><code>${escapeHtml(codeBuf.join("\n"))}</code></pre></div>`);
   }
   closeLists();
   closeTable();

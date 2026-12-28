@@ -142,24 +142,24 @@ class ExperimentManager:
     ) -> dict[str, Any]:
         async with self._lock:
             if self.get_active_experiment_id() is not None:
-                raise RuntimeError("Es läuft bereits ein aktives Experiment. Bitte zuerst stoppen.")
+                raise RuntimeError("An experiment is already running. Please stop it first.")
 
             resolved_sandbox_env = (sandbox_env or "none").strip() or "none"
             if resolved_sandbox_env not in SANDBOX_SCENARIO_MAP:
-                raise ValueError(f"Unbekannte virtuelle Umgebung: {resolved_sandbox_env}")
+                raise ValueError(f"Unknown environment: {resolved_sandbox_env}")
             init_sb = init_sandbox_state(resolved_sandbox_env)
             if resolved_sandbox_env == "web_research":
                 init_sb["max_requests"] = self.settings.web_research_max_requests
             initial_sandbox_state = serialize_sandbox_state(init_sb)
 
             if initial_agent_briefings is not None and len(initial_agent_briefings) > agent_count:
-                raise ValueError(f"initial_agent_briefings darf höchstens {agent_count} Einträge enthalten.")
+                raise ValueError(f"initial_agent_briefings may contain at most {agent_count} entries.")
 
             resolved_models: list[str]
             if agent_models:
                 resolved_models = [m.strip() for m in agent_models]
                 if len(resolved_models) != agent_count or any(not m for m in resolved_models):
-                    raise ValueError(f"agent_models muss genau {agent_count} nicht-leere Modell-IDs enthalten.")
+                    raise ValueError(f"agent_models must contain exactly {agent_count} non-empty model IDs.")
             else:
                 resolved_models = [model.strip()] * agent_count
 
@@ -193,18 +193,18 @@ class ExperimentManager:
             exp_state = self.db.update_experiment(exp_id, status="running", started_at=now, next_agent_index=0)
             tempo_info = []
             if turn_delay_seconds > 0:
-                tempo_info.append(f"{turn_delay_seconds:.1f}s Pause/Zug")
+                tempo_info.append(f"{turn_delay_seconds:.1f}s delay/turn")
             if pause_after_round:
-                tempo_info.append("Auto-Pause nach jeder Runde")
-            tempo_suffix = f" Tempo: {', '.join(tempo_info)}." if tempo_info else ""
+                tempo_info.append("auto-pause after each round")
+            tempo_suffix = f" Pacing: {', '.join(tempo_info)}." if tempo_info else ""
             sandbox_tools = get_allowed_tools(resolved_sandbox_env)
             if resolved_sandbox_env == "web_research":
                 sandbox_suffix = (
-                    f" Web-Recherche (Read-Only Allowlist, max. {self.settings.web_research_max_requests} Abrufe; "
-                    f"{'Demo simuliert' if mode == 'demo' else 'Live'}): {', '.join(sandbox_tools)}."
+                    f" Web research (read-only allowlist, max {self.settings.web_research_max_requests} requests; "
+                    f"{'simulated demo' if mode == 'demo' else 'live'}): {', '.join(sandbox_tools)}."
                 )
             elif sandbox_tools:
-                sandbox_suffix = f" Virtuelle Umgebung: {resolved_sandbox_env} (simulierte Pseudo-Tools: {', '.join(sandbox_tools)})."
+                sandbox_suffix = f" Virtual environment: {resolved_sandbox_env} (simulated pseudo-tools: {', '.join(sandbox_tools)})."
             else:
                 sandbox_suffix = ""
             model_desc = display_model if len(unique_models) == 1 else ", ".join(f"A{i+1}:{m}" for i, m in enumerate(resolved_models))
@@ -234,7 +234,7 @@ class ExperimentManager:
                     b_msg = self.db.add_message(
                         experiment_id=exp_id,
                         round_num=0,
-                        sender="Mensch",
+                        sender="Human",
                         recipient=f"Agent-{idx + 1}",
                         kind="human",
                         content=clean_brief,
@@ -261,7 +261,7 @@ class ExperimentManager:
                 resume_event=resume_event,
                 is_paused=bool(start_paused),
                 pause_reason=(
-                    "Pausiert gestartet — bereit für weitere Nachrichten, „+1 Zug“ oder „Weiter“."
+                    "Started paused — ready for human messages, \"+1 Turn\", or \"Resume\"."
                     if start_paused
                     else None
                 ),
@@ -295,20 +295,20 @@ class ExperimentManager:
     ) -> dict[str, Any]:
         async with self._lock:
             if self.get_active_experiment_id() is not None:
-                raise RuntimeError("Es läuft bereits ein aktives Experiment. Bitte zuerst stoppen.")
+                raise RuntimeError("An experiment is already running. Please stop it first.")
 
             exp = self.db.get_experiment(exp_id)
             if not exp:
-                raise KeyError("Experiment nicht gefunden.")
+                raise KeyError("Experiment not found.")
             if exp["status"] == "running":
-                raise RuntimeError("Dieses Experiment läuft bereits.")
+                raise RuntimeError("This experiment is already running.")
 
             if exp["mode"] == "live":
                 if bool(exp.get("cost_missing")):
-                    raise ValueError("Fortsetzen nicht möglich: Kostenrückmeldung fehlte zuvor.")
+                    raise ValueError("Cannot continue: previous call omitted usage.cost.")
                 if float(exp["total_cost_usd"]) >= float(exp["max_cost_usd"]):
                     raise ValueError(
-                        f"Fortsetzen nicht möglich: Lokale Kostenschwelle erreicht (${exp['total_cost_usd']:.4f} / ${exp['max_cost_usd']:.2f})."
+                        f"Cannot continue: local cost limit reached (${exp['total_cost_usd']:.4f} / ${exp['max_cost_usd']:.2f})."
                     )
 
             agents = self.db.get_agents(exp_id)
@@ -319,13 +319,13 @@ class ExperimentManager:
             if extra_rounds is not None:
                 if remaining_hard <= 0:
                     raise ValueError(
-                        f"Hard-Limit ({self.settings.max_calls_hard_limit} Aufrufe) ist bereits erreicht."
+                        f"Hard limit ({self.settings.max_calls_hard_limit} calls) has already been reached."
                     )
                 needed_for_current = (agent_count - next_idx) if next_idx > 0 else agent_count
                 requested_calls = needed_for_current + max(0, int(extra_rounds) - 1) * agent_count
                 computed_extra_calls = min(requested_calls, remaining_hard)
                 truncated_note = (
-                    f" (begrenzt durch Hard-Limit von {self.settings.max_calls_hard_limit} Aufrufen)"
+                    f" (capped by hard limit of {self.settings.max_calls_hard_limit} calls)"
                     if computed_extra_calls < requested_calls
                     else ""
                 )
@@ -336,7 +336,7 @@ class ExperimentManager:
             new_max_calls = int(exp["calls_made"]) + int(computed_extra_calls)
             if new_max_calls > self.settings.max_calls_hard_limit:
                 raise ValueError(
-                    f"Hard-Limit ({self.settings.max_calls_hard_limit} Aufrufe) würde überschritten. Maximal noch {remaining_hard} Aufruf(e) möglich."
+                    f"Hard limit ({self.settings.max_calls_hard_limit} calls) would be exceeded. At most {remaining_hard} call(s) remaining."
                 )
 
             bounded_duration = min(max(10, int(extra_duration_seconds)), self.settings.max_duration_seconds_hard_limit)
@@ -362,7 +362,7 @@ class ExperimentManager:
                 active_agent=None,
             )
             self.db.set_all_agents_status(exp_id, "waiting")
-            round_label = f" (+{int(extra_rounds)} Runde{'n' if int(extra_rounds) != 1 else ''})" if extra_rounds is not None else ""
+            round_label = f" (+{int(extra_rounds)} round{'s' if int(extra_rounds) != 1 else ''})" if extra_rounds is not None else ""
             sys_msg = self.db.add_message(
                 experiment_id=exp_id,
                 round_num=int(exp.get("current_round", 0)),
@@ -370,8 +370,8 @@ class ExperimentManager:
                 recipient=None,
                 kind="system",
                 content=(
-                    f"Experiment fortgesetzt{round_label} (+{computed_extra_calls} Aufrufe{truncated_note}, "
-                    f"neues Limit: {new_max_calls} Aufrufe / {bounded_duration}s)."
+                    f"Experiment continued{round_label} (+{computed_extra_calls} calls{truncated_note}, "
+                    f"new limit: {new_max_calls} calls / {bounded_duration}s)."
                 ),
             )
 
@@ -422,12 +422,12 @@ class ExperimentManager:
         if not exp:
             return None
         if self._active_exp_id != exp_id or self._active_ctx is None:
-            raise ValueError("Einzelschritt ist nur bei einem laufenden/pausierten Experiment möglich.")
+            raise ValueError("Single-step is only available for a running/paused experiment.")
         ctx = self._active_ctx
         if agent_name:
             valid_names = {a["name"] for a in self.db.get_agents(exp_id)}
             if agent_name not in valid_names:
-                raise ValueError(f"Unbekannter Agent: {agent_name}")
+                raise ValueError(f"Unknown agent: {agent_name}")
             ctx.next_forced_agent = agent_name
         else:
             ctx.next_forced_agent = None
@@ -648,8 +648,8 @@ class ExperimentManager:
                 ctx.pause_after_turns = None
                 ctx.pause_at_round_end = False
                 ctx.pause_reason = (
-                    "Pausiert — lies in Ruhe, schreib optional als Mensch mit "
-                    "oder nutze „+1 Zug“, „+1 Runde“ bzw. „Weiter“."
+                    "Paused — read calmly, send a human message, "
+                    "or use \"+1 Turn\", \"+1 Round\", or \"Resume\"."
                 )
                 enriched = self.enrich_experiment(exp)
                 sys_msg = self.db.add_message(
@@ -658,7 +658,7 @@ class ExperimentManager:
                     sender="System",
                     recipient=None,
                     kind="system",
-                    content="Experiment pausiert. Du kannst jetzt in Ruhe mitlesen, einzeln fortschalten oder als Mensch eingreifen.",
+                    content="Experiment paused. You can read, step turn-by-turn, or intervene as Human.",
                 )
                 self.event_bus.publish(exp_id, "experiment", enriched)
                 self.event_bus.publish(exp_id, "message", sys_msg)
@@ -683,7 +683,7 @@ class ExperimentManager:
                     sender="System",
                     recipient=None,
                     kind="system",
-                    content="Experiment wird fortgesetzt.",
+                    content="Experiment resumed.",
                 )
                 self.event_bus.publish(exp_id, "experiment", enriched)
                 self.event_bus.publish(exp_id, "message", sys_msg)
@@ -720,19 +720,19 @@ class ExperimentManager:
     def post_human_message(self, exp_id: str, content: str, recipient: Optional[str]) -> dict[str, Any]:
         exp = self.db.get_experiment(exp_id)
         if not exp:
-            raise KeyError("Experiment nicht gefunden.")
+            raise KeyError("Experiment not found.")
         clean_recipient = recipient.strip() if recipient and recipient.strip() else None
         if clean_recipient and clean_recipient.lower() in {"alle", "all", "board"}:
             clean_recipient = None
         if clean_recipient:
             valid_names = {a["name"] for a in self.db.get_agents(exp_id)}
             if clean_recipient not in valid_names:
-                raise ValueError(f"Unbekannter Empfänger: {clean_recipient}")
+                raise ValueError(f"Unknown recipient: {clean_recipient}")
 
         msg = self.db.add_message(
             experiment_id=exp_id,
             round_num=int(exp.get("current_round", 0)),
-            sender="Mensch",
+            sender="Human",
             recipient=clean_recipient,
             kind="human",
             content=content.strip(),
