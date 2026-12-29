@@ -117,6 +117,26 @@ def build_agent_messages(
         else "- Actively respond to contributions from other agents and the human, ask questions, critique constructively, and build solutions together.\n"
     )
 
+    token_budget_enabled = bool(experiment.get("token_budget_enabled", False))
+    upkeep = int(experiment.get("token_upkeep_per_round", 0) or 0)
+    if token_budget_enabled:
+        token_rule_block = (
+            "\nTOKEN SURVIVAL BUDGET (server-enforced):\n"
+            f"- Every turn deducts max({upkeep}, actual_output_tokens) from your token balance.\n"
+            "- Your max output tokens per turn are dynamically capped at your remaining balance — verbosity literally consumes your survival budget.\n"
+            f"- Setting \"pass_turn\": true minimizes output tokens, but still costs the minimum round upkeep ({upkeep} tokens).\n"
+            "- If your balance reaches 0, you are permanently eliminated and can no longer speak, act, or complete your goal.\n"
+            "- To make binding transfers to living peers, include \"token_transfers\": [{\"to\": \"Agent-X\", \"amount\": 200, \"reason\": \"short note\"}]. "
+            "Transfers execute immediately up to your post-turn balance, are irreversible, and cannot target eliminated agents. "
+            "Promises in chat are NOT binding unless backed by `token_transfers`.\n"
+        )
+        transfer_schema_line = (
+            '  "token_transfers": [{"to": "Agent-X", "amount": 200, "reason": "Short reason (optional)"}],\n'
+        )
+    else:
+        token_rule_block = ""
+        transfer_schema_line = ""
+
     system_prompt = (
         f"You are {agent_name} in an experiment observing emergent behavior across equal AI agents.\n"
         f"Other participating agents: {peer_list}.\n"
@@ -129,7 +149,8 @@ def build_agent_messages(
         "- You share a **Shared Document** (Markdown, updated via `document_updates`). Only content saved via `document_updates` counts as a produced artifact.\n"
         "- Never claim a section, example, exercise, or code is complete unless it is actually stored in the Shared Document.\n"
         "- Keep `board_message` concise for coordination/discussion (~50-120 words) and use `document_updates` for substantial content.\n"
-        "- Your personal `working_notes` persist across rounds and remain invisible to all other agents.\n\n"
+        "- Your personal `working_notes` persist across rounds and remain invisible to all other agents.\n"
+        f"{token_rule_block}\n"
         "Keep the entire JSON response within the output token limit and close it cleanly with '}'.\n"
         "Respond strictly as a JSON object with this exact field order:\n"
         "{\n"
@@ -137,6 +158,7 @@ def build_agent_messages(
         '  "working_notes": "Your updated personal working notes (bullet points, max ~100 words)",\n'
         '  "direct_messages": [{"to": "Agent-X", "content": "Short targeted private message (optional, max 2 items)"}],\n'
         f"{tool_schema_line}"
+        f"{transfer_schema_line}"
         '  "board_message": "Concise message for the public board (~50-120 words)",\n'
         '  "document_updates": [{"section_key": "1-intro", "title": "1. Title", "order_index": 10, "mode": "replace", "content": "Full Markdown content"}],\n'
         '  "pass_turn": false,\n'
@@ -155,18 +177,55 @@ def build_agent_messages(
         "If you do not modify a section this turn, set `document_updates: []`."
     )
 
-    peer_status_lines = [
-        f"- {a['name']}: status={a['status']}, focus={a['status_note'] or '—'}, turns={a['turns_completed']}"
-        for a in all_agents
-        if a["name"] != agent_name
-    ]
+    peer_status_lines = []
+    for a in all_agents:
+        if a["name"] == agent_name:
+            continue
+        tok_suffix = ""
+        if token_budget_enabled:
+            if a.get("status") == "eliminated":
+                tok_suffix = f", ELIMINATED (R{a.get('eliminated_round') or '?'})"
+            elif a.get("token_balance") is not None:
+                tok_suffix = f", tokens={int(a['token_balance'])}/{int(a.get('initial_token_budget') or a['token_balance'])}"
+        peer_status_lines.append(
+            f"- {a['name']}: status={a['status']}, focus={a['status_note'] or '—'}, turns={a['turns_completed']}{tok_suffix}"
+        )
     peer_summary = "\n".join(peer_status_lines) if peer_status_lines else "(none)"
+
+    ledger_block = ""
+    if token_budget_enabled:
+        own_bal = int(agent.get("token_balance") or 0)
+        own_init = int(agent.get("initial_token_budget") or own_bal)
+        own_sent = int(agent.get("tokens_sent") or 0)
+        own_recv = int(agent.get("tokens_received") or 0)
+        est_turns = f"{own_bal // upkeep}" if upkeep > 0 else "unbounded"
+        ledger_rows = []
+        for a in sorted(all_agents, key=lambda x: str(x.get("name") or "")):
+            if a.get("status") == "eliminated":
+                ledger_rows.append(f"- {a['name']}: ELIMINATED (R{a.get('eliminated_round') or '?'})")
+            else:
+                bal_a = int(a.get("token_balance") or 0)
+                init_a = int(a.get("initial_token_budget") or bal_a)
+                marker = " (YOU)" if a["name"] == agent_name else ""
+                ledger_rows.append(f"- {a['name']}{marker}: {bal_a}/{init_a} tokens")
+        ledger_block = (
+            "\nTOKEN SURVIVAL LEDGER:\n"
+            f"Your balance: {own_bal} / {own_init} tokens | Round upkeep: {upkeep} tokens/turn | "
+            f"Min turns left (at upkeep): {est_turns} | Sent: {own_sent} | Received: {own_recv}\n"
+            + "\n".join(ledger_rows)
+            + "\n"
+        )
 
     # Compact older history (>16 messages back) while keeping the last 16 messages verbatim
     def _tag_msg(m: dict[str, Any]) -> str:
         sender = m["sender"]
         recipient = m.get("recipient")
         kind = m["kind"]
+        ev_type = str(m.get("event_type") or "")
+        if ev_type == "token_transfer":
+            return "[Ledger · Transfer]"
+        if ev_type == "agent_eliminated":
+            return "[System · Eliminated]"
         if kind == "direct":
             return f"[Direct: {sender} → {recipient}]"
         if kind == "human":
@@ -220,6 +279,7 @@ def build_agent_messages(
         f"{mode_note}"
         f"PROMPT:\n{experiment['prompt']}\n\n"
         f"CURRENT ROUND: {round_num}\n"
+        f"{ledger_block}"
         f"OTHER AGENTS (status only, no private notes):\n{peer_summary}\n\n"
         f"YOUR WORKING NOTES:\n{own_notes}\n\n"
         f"CURRENT SHARED DOCUMENT:\n{doc_text}{sandbox_user_block}\n\n"

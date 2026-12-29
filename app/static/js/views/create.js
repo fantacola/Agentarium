@@ -128,6 +128,42 @@ export function syncAgentBriefingRows(forceBriefings = null) {
   updateBriefingsCountPill();
 }
 
+export function syncTokenBudgetUI() {
+  const toggle = $("exp-token-budget-enabled");
+  const panel = $("token-budget-panel");
+  if (!toggle || !panel) return;
+  panel.classList.toggle("hidden", !toggle.checked);
+}
+
+export function syncAgentTokenBudgetRows(forceBudgets = null) {
+  const wrap = $("agent-token-budgets-wrap");
+  if (!wrap) return;
+  const count = Math.max(2, Math.min(8, Number($("exp-agents").value) || 4));
+  const currentVals = Array.from(wrap.querySelectorAll(".agent-budget-input")).map((el) => el.value.trim());
+
+  state.agentTokenBudgets = Array.from({ length: count }, (_, idx) => {
+    if (forceBudgets !== null) {
+      return forceBudgets[idx] != null ? String(forceBudgets[idx]) : "";
+    }
+    if (currentVals[idx] !== undefined) return currentVals[idx];
+    return state.agentTokenBudgets[idx] || "";
+  });
+
+  const defaultTok = ($("exp-initial-token-budget") && $("exp-initial-token-budget").value) || "1200";
+  wrap.innerHTML = state.agentTokenBudgets
+    .map((val, idx) => {
+      const color = AGENT_COLORS[idx % AGENT_COLORS.length];
+      const name = `Agent-${idx + 1}`;
+      return `
+        <div class="field">
+          <label class="field-label" style="color: ${escapeHtml(color)}" for="agent-budget-${idx}">${escapeHtml(t("cr.perAgentBudgetLabel", { name }))}</label>
+          <input id="agent-budget-${idx}" class="input mono agent-budget-input" data-budget-idx="${idx}" type="number" min="200" max="50000" step="50" placeholder="${escapeHtml(defaultTok)}" value="${escapeHtml(val)}" />
+        </div>
+      `;
+    })
+    .join("");
+}
+
 export function scheduleCostEstimate() {
   if (state.estimateTimer) window.clearTimeout(state.estimateTimer);
   state.estimateTimer = window.setTimeout(updateCostEstimate, 180);
@@ -286,7 +322,9 @@ export function renderPresetCards(activeId = "") {
   wrap.innerHTML = state.config.presets
     .map((p) => {
       const envTag =
-        p.sandbox_env === "web_research"
+        p.token_budget_enabled
+          ? `<span class="tag tag-survival">${escapeHtml(t("cr.tagSurvival"))}</span>`
+          : p.sandbox_env === "web_research"
           ? `<span class="tag tag-subtle">${icon("globe", 11)} ${escapeHtml(t("cr.tagWeb"))}</span>`
           : p.sandbox_env && p.sandbox_env !== "none"
           ? `<span class="tag tag-subtle">${icon("terminal", 11)} ${escapeHtml(t("cr.tagSandbox"))}</span>`
@@ -334,6 +372,26 @@ export function applyPreset(presetId) {
     $("exp-sandbox-env").value = p.sandbox_env || "none";
     updateSandboxHint();
   }
+  if ($("exp-neutral-prompt")) {
+    $("exp-neutral-prompt").checked = Boolean(p.neutral_prompt);
+  }
+  if ($("exp-token-budget-enabled")) {
+    $("exp-token-budget-enabled").checked = Boolean(p.token_budget_enabled);
+    syncTokenBudgetUI();
+  }
+  if ($("exp-initial-token-budget")) {
+    $("exp-initial-token-budget").value = p.initial_token_budget ?? 1200;
+  }
+  if ($("exp-token-upkeep")) {
+    $("exp-token-upkeep").value = p.token_upkeep_per_round ?? 150;
+  }
+  const presetBudgets = Array.isArray(p.initial_agent_token_budgets) ? p.initial_agent_token_budgets : [];
+  syncAgentTokenBudgetRows(presetBudgets);
+  const budgetsDetails = $("agent-budgets-details");
+  if (budgetsDetails) {
+    const isAsymmetric = presetBudgets.length > 0 && new Set(presetBudgets.map(String)).size > 1;
+    budgetsDetails.open = isAsymmetric;
+  }
   const briefings = pickLocalized(p, "initial_agent_briefings");
   const listBriefings = Array.isArray(briefings) ? briefings : [];
   const hasBriefings = listBriefings.some((b) => String(b || "").trim());
@@ -359,6 +417,15 @@ export function fillDefaultExperiment() {
   $("exp-pause-round").checked = Boolean(d.pause_after_round);
   if ($("exp-start-paused")) $("exp-start-paused").checked = false;
   if ($("exp-neutral-prompt")) $("exp-neutral-prompt").checked = false;
+  if ($("exp-token-budget-enabled")) {
+    $("exp-token-budget-enabled").checked = false;
+    syncTokenBudgetUI();
+  }
+  if ($("exp-initial-token-budget")) $("exp-initial-token-budget").value = d.initial_token_budget ?? 1200;
+  if ($("exp-token-upkeep")) $("exp-token-upkeep").value = d.token_upkeep_per_round ?? 150;
+  syncAgentTokenBudgetRows([]);
+  const budgetsDetails = $("agent-budgets-details");
+  if (budgetsDetails) budgetsDetails.open = false;
   if ($("exp-execution-mode")) {
     $("exp-execution-mode").value = d.execution_mode || "sequential";
     updateExecutionModeHint();
@@ -395,6 +462,15 @@ export function loadExperimentIntoForm(exp) {
   $("exp-pause-round").checked = Boolean(exp.pause_after_round);
   if ($("exp-start-paused")) $("exp-start-paused").checked = false;
   if ($("exp-neutral-prompt")) $("exp-neutral-prompt").checked = Boolean(exp.neutral_prompt);
+  if ($("exp-token-budget-enabled")) {
+    $("exp-token-budget-enabled").checked = Boolean(exp.token_budget_enabled);
+    syncTokenBudgetUI();
+  }
+  if ($("exp-initial-token-budget")) $("exp-initial-token-budget").value = exp.initial_token_budget ?? 1200;
+  if ($("exp-token-upkeep")) $("exp-token-upkeep").value = exp.token_upkeep_per_round ?? 150;
+  syncAgentTokenBudgetRows([]);
+  const budgetsDetails = $("agent-budgets-details");
+  if (budgetsDetails) budgetsDetails.open = false;
   if ($("exp-execution-mode")) {
     $("exp-execution-mode").value = exp.execution_mode || "sequential";
     updateExecutionModeHint();
@@ -466,6 +542,8 @@ export function refreshLocalizedCreateControls() {
   updateSandboxHint();
   updateModeIndicator();
   syncAgentBriefingRows();
+  syncAgentTokenBudgetRows();
+  syncTokenBudgetUI();
 }
 
 export function populateConfigUI(cfg) {
@@ -554,8 +632,21 @@ export function bindCreateEvents({ onExperimentStarted }) {
   $("exp-agents").addEventListener("input", () => {
     syncPerAgentModelRows();
     syncAgentBriefingRows();
+    syncAgentTokenBudgetRows();
     scheduleCostEstimate();
   });
+  const tokToggle = $("exp-token-budget-enabled");
+  if (tokToggle) {
+    tokToggle.addEventListener("change", syncTokenBudgetUI);
+  }
+  const tokBudgetsWrap = $("agent-token-budgets-wrap");
+  if (tokBudgetsWrap) {
+    tokBudgetsWrap.addEventListener("input", (ev) => {
+      const inp = ev.target.closest(".agent-budget-input");
+      if (!inp) return;
+      state.agentTokenBudgets[Number(inp.dataset.budgetIdx)] = inp.value.trim();
+    });
+  }
   const clearBriefingsBtn = $("btn-clear-briefings");
   if (clearBriefingsBtn) {
     clearBriefingsBtn.addEventListener("click", (ev) => {
@@ -603,12 +694,17 @@ export function bindCreateEvents({ onExperimentStarted }) {
       : "demo";
     const perAgentEnabled = $("exp-per-agent-toggle").checked;
     const agentModels = perAgentEnabled ? getSelectedAgentModels() : null;
+    const agentCountNum = Number($("exp-agents").value);
+    const tokenBudgetEnabled = Boolean($("exp-token-budget-enabled") && $("exp-token-budget-enabled").checked);
+    const defaultTokBudget = Number(($("exp-initial-token-budget") && $("exp-initial-token-budget").value) || 1200);
+    const customBudgetsSlice = (state.agentTokenBudgets || []).slice(0, agentCountNum);
+    const hasCustomBudgets = tokenBudgetEnabled && customBudgetsSlice.some((v) => String(v || "").trim() !== "");
     const payload = {
       title: $("exp-title").value.trim(),
       prompt: $("exp-prompt").value.trim(),
       mode,
       model: perAgentEnabled ? agentModels[0] : $("exp-model").value.trim(),
-      agent_count: Number($("exp-agents").value),
+      agent_count: agentCountNum,
       agent_models: agentModels,
       execution_mode: ($("exp-execution-mode") && $("exp-execution-mode").value) || "sequential",
       max_calls: Number($("exp-calls").value),
@@ -620,8 +716,14 @@ export function bindCreateEvents({ onExperimentStarted }) {
       pause_after_round: $("exp-pause-round").checked,
       start_paused: Boolean($("exp-start-paused") && $("exp-start-paused").checked),
       neutral_prompt: Boolean($("exp-neutral-prompt") && $("exp-neutral-prompt").checked),
+      token_budget_enabled: tokenBudgetEnabled,
+      initial_token_budget: defaultTokBudget,
+      token_upkeep_per_round: Number(($("exp-token-upkeep") && $("exp-token-upkeep").value) ?? 150),
+      initial_agent_token_budgets: hasCustomBudgets
+        ? customBudgetsSlice.map((v) => (String(v || "").trim() !== "" ? Number(v) : defaultTokBudget))
+        : null,
       initial_agent_briefings: (state.agentBriefings || []).some((b) => String(b || "").trim())
-        ? (state.agentBriefings || []).slice(0, Number($("exp-agents").value)).map((b) => String(b || "").trim())
+        ? (state.agentBriefings || []).slice(0, agentCountNum).map((b) => String(b || "").trim())
         : null,
       sandbox_env: ($("exp-sandbox-env") && $("exp-sandbox-env").value) || "none",
     };
@@ -646,6 +748,13 @@ export function bindCreateEvents({ onExperimentStarted }) {
         updateSandboxHint();
       }
       if ($("exp-start-paused")) $("exp-start-paused").checked = false;
+      if ($("exp-token-budget-enabled")) {
+        $("exp-token-budget-enabled").checked = false;
+        syncTokenBudgetUI();
+      }
+      syncAgentTokenBudgetRows([]);
+      const budgetsDetails = $("agent-budgets-details");
+      if (budgetsDetails) budgetsDetails.open = false;
       if ($("exp-preset")) $("exp-preset").value = "";
       renderPresetCards("");
       scheduleCostEstimate();

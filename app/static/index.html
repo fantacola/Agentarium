@@ -227,6 +227,31 @@
               <input type="checkbox" id="exp-start-paused" />
               <span data-i18n="cr.startPaused">Start paused (wait for "Resume" or "+1 Turn")</span>
             </label>
+            <div class="token-budget-section mt-3">
+              <label class="checkbox-row">
+                <input type="checkbox" id="exp-token-budget-enabled" />
+                <span data-i18n="cr.tokenBudgetToggle">Token Survival Budget (scarce trading &amp; elimination)</span>
+              </label>
+              <div id="token-budget-panel" class="token-budget-panel hidden mt-2">
+                <p class="field-hint mb-2" data-i18n="cr.tokenBudgetHint">Each turn deducts max(upkeep, actual output tokens). Reaching 0 permanently eliminates the agent. Binding transfers use token_transfers.</p>
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="field-label" for="exp-initial-token-budget" data-i18n="cr.initialTokens">Start tokens / agent</label>
+                    <input id="exp-initial-token-budget" class="input mono" type="number" min="200" max="50000" step="50" value="1200" />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="exp-token-upkeep" data-i18n="cr.tokenUpkeep">Min upkeep / turn</label>
+                    <input id="exp-token-upkeep" class="input mono" type="number" min="0" max="10000" step="25" value="150" />
+                  </div>
+                </div>
+                <details id="agent-budgets-details" class="briefings-details mt-2">
+                  <summary class="briefings-summary">
+                    <span data-i18n="cr.perAgentBudgetsSummary">Custom start tokens per agent (optional)</span>
+                  </summary>
+                  <div id="agent-token-budgets-wrap" class="agent-budgets-grid mt-2"></div>
+                </details>
+              </div>
+            </div>
             <p id="hard-limit-hint" class="field-hint mt-2"></p>
           </div>
 
@@ -256,6 +281,7 @@
               <span id="active-exec-pill" class="tag tag-subtle hidden"></span>
               <span id="active-model-pill" class="tag tag-subtle mono hidden"></span>
               <span id="active-sandbox-pill" class="tag tag-subtle hidden"></span>
+              <span id="active-survival-pill" class="tag tag-survival hidden"></span>
             </div>
             <div class="live-progress-row">
               <span id="round-progress-text" class="progress-text">Round 0</span>
@@ -356,6 +382,7 @@
               <div class="legend-items">
                 <span class="legend-item"><span class="legend-line solid"></span><span data-i18n="net.legendBoard">Board</span></span>
                 <span class="legend-item"><span class="legend-line dashed"></span><span data-i18n="net.legendDirect">Private</span></span>
+                <span class="legend-item"><span class="legend-line transfer"></span><span data-i18n="net.legendTransfer">Token transfer</span></span>
                 <span class="legend-item"><span class="legend-line doc"></span><span data-i18n="net.legendDoc">Document / Human</span></span>
                 <span class="legend-item"><span class="legend-line tool"></span><span data-i18n="net.legendTool">Tools</span></span>
               </div>

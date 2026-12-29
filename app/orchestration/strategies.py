@@ -23,7 +23,22 @@ def _enrich_runtime_exp(exp_state: dict[str, Any], ctx: RunContext, agents: list
     out["is_paused"] = bool(ctx.is_paused)
     out["pause_reason"] = ctx.pause_reason
     total = len(agents)
-    if total > 0:
+    if out.get("token_budget_enabled") and agents:
+        active_pool = [a for a in agents if a.get("status") != "eliminated"]
+        out["alive_agent_count"] = len(active_pool)
+        pool_total = len(active_pool)
+        if pool_total > 0:
+            next_idx = int(out.get("next_agent_index", 0) or 0) % pool_total
+            out["next_agent"] = active_pool[next_idx]["name"]
+            done = next_idx
+            if next_idx == 0 and int(out.get("calls_made", 0) or 0) > 0 and out.get("status") != "running":
+                done = pool_total
+            out["round_progress"] = {"done": done, "total": pool_total}
+        else:
+            out["next_agent"] = None
+            out["round_progress"] = {"done": 0, "total": 0}
+    elif total > 0:
+        out["alive_agent_count"] = total
         next_idx = int(out.get("next_agent_index", 0) or 0) % total
         out["next_agent"] = agents[next_idx]["name"]
         done = next_idx
@@ -31,6 +46,7 @@ def _enrich_runtime_exp(exp_state: dict[str, Any], ctx: RunContext, agents: list
             done = total
         out["round_progress"] = {"done": done, "total": total}
     else:
+        out["alive_agent_count"] = 0
         out["next_agent"] = None
         out["round_progress"] = {"done": 0, "total": 0}
     return out
@@ -62,16 +78,20 @@ class SequentialStrategy(ExecutionStrategy):
         cur_sandbox_env: str,
         exp_state: dict[str, Any],
         all_agents: list[dict[str, Any]],
-    ) -> tuple[bool, bool, dict[str, Any]]:
-        """Persist & publish one turn's board/DM/tool/doc/pass outputs. Returns (doc_changed, tool_used, exp_state)."""
+        turn_spent: int = 0,
+    ) -> tuple[bool, bool, bool, dict[str, Any]]:
+        """Persist & publish one turn's board/DM/transfer/tool/doc/pass outputs. Returns (doc_changed, tool_used, economy_event, exp_state)."""
         doc_changed = False
         tool_used = False
+        economy_event = False
+        token_budget_enabled = bool(exp_state.get("token_budget_enabled", False))
 
         has_any_action = bool(
             parsed.board_message
             or parsed.direct_messages
             or parsed.document_updates
             or parsed.tool_calls
+            or getattr(parsed, "token_transfers", None)
         )
         if getattr(parsed, "pass_turn", False) and not has_any_action:
             pass_msg = ctx.db.add_message(
@@ -84,7 +104,38 @@ class SequentialStrategy(ExecutionStrategy):
                 event_type="pass_turn",
             )
             ctx.event_bus.publish(exp_id, "message", pass_msg)
-            return doc_changed, tool_used, exp_state
+            if token_budget_enabled:
+                agents_now = ctx.db.get_agents(exp_id)
+                agent_now = next((a for a in agents_now if a["name"] == agent_name), None)
+                if (
+                    agent_now
+                    and agent_now.get("token_balance") is not None
+                    and int(agent_now["token_balance"]) <= 0
+                    and agent_now.get("status") != "eliminated"
+                ):
+                    elim_agent = ctx.db.update_agent(
+                        exp_id,
+                        agent_name,
+                        status="eliminated",
+                        status_note=f"Eliminated in Round {round_num} (0 tokens)",
+                        eliminated_round=round_num,
+                    )
+                    if elim_agent:
+                        ctx.event_bus.publish(exp_id, "agent", elim_agent)
+                    elim_msg = ctx.db.add_message(
+                        experiment_id=exp_id,
+                        round_num=round_num,
+                        sender="System",
+                        recipient=agent_name,
+                        kind="system",
+                        content=f"{agent_name} ran out of tokens (spent {turn_spent} in Round {round_num}) and was eliminated.",
+                        event_type="agent_eliminated",
+                    )
+                    ctx.event_bus.publish(exp_id, "message", elim_msg)
+                    economy_event = True
+                    latest_agents = ctx.db.get_agents(exp_id)
+                    ctx.event_bus.publish(exp_id, "experiment", _enrich_runtime_exp(exp_state, ctx, latest_agents))
+            return doc_changed, tool_used, economy_event, exp_state
 
         if parsed.board_message:
             msg = ctx.db.add_message(
@@ -224,7 +275,72 @@ class SequentialStrategy(ExecutionStrategy):
                     "document",
                     {"sections": ctx.db.get_document_sections(exp_id)},
                 )
-        return doc_changed, tool_used, exp_state
+
+        if token_budget_enabled:
+            for tf in (getattr(parsed, "token_transfers", None) or []):
+                ok, reason, u_sender, u_rec = ctx.db.transfer_agent_tokens(exp_id, agent_name, tf.to, tf.amount)
+                if ok and u_sender and u_rec:
+                    economy_event = True
+                    ctx.event_bus.publish(exp_id, "agent", u_sender)
+                    ctx.event_bus.publish(exp_id, "agent", u_rec)
+                    reason_part = f" ({tf.reason})" if tf.reason else ""
+                    tf_msg = ctx.db.add_message(
+                        experiment_id=exp_id,
+                        round_num=round_num,
+                        sender=agent_name,
+                        recipient=tf.to,
+                        kind="system",
+                        content=(
+                            f"{agent_name} transferred {tf.amount} tokens → {tf.to}{reason_part} "
+                            f"[Balances: {agent_name}={u_sender['token_balance']}, {tf.to}={u_rec['token_balance']}]"
+                        ),
+                        event_type="token_transfer",
+                    )
+                    ctx.event_bus.publish(exp_id, "message", tf_msg)
+                else:
+                    fail_msg = ctx.db.add_message(
+                        experiment_id=exp_id,
+                        round_num=round_num,
+                        sender="System",
+                        recipient=agent_name,
+                        kind="system",
+                        content=f"Transfer rejected: {agent_name} → {tf.to} ({tf.amount} tok) — {reason}",
+                        event_type="token_transfer_failed",
+                    )
+                    ctx.event_bus.publish(exp_id, "message", fail_msg)
+
+            agents_now = ctx.db.get_agents(exp_id)
+            agent_now = next((a for a in agents_now if a["name"] == agent_name), None)
+            if (
+                agent_now
+                and agent_now.get("token_balance") is not None
+                and int(agent_now["token_balance"]) <= 0
+                and agent_now.get("status") != "eliminated"
+            ):
+                elim_agent = ctx.db.update_agent(
+                    exp_id,
+                    agent_name,
+                    status="eliminated",
+                    status_note=f"Eliminated in Round {round_num} (0 tokens)",
+                    eliminated_round=round_num,
+                )
+                if elim_agent:
+                    ctx.event_bus.publish(exp_id, "agent", elim_agent)
+                elim_msg = ctx.db.add_message(
+                    experiment_id=exp_id,
+                    round_num=round_num,
+                    sender="System",
+                    recipient=agent_name,
+                    kind="system",
+                    content=f"{agent_name} ran out of tokens (spent {turn_spent} in Round {round_num}) and was eliminated.",
+                    event_type="agent_eliminated",
+                )
+                ctx.event_bus.publish(exp_id, "message", elim_msg)
+                economy_event = True
+                latest_agents = ctx.db.get_agents(exp_id)
+                ctx.event_bus.publish(exp_id, "experiment", _enrich_runtime_exp(exp_state, ctx, latest_agents))
+
+        return doc_changed, tool_used, economy_event, exp_state
 
     async def _flush_simultaneous_buffer(
         self,
@@ -235,13 +351,14 @@ class SequentialStrategy(ExecutionStrategy):
         buffered: list[dict[str, Any]],
         all_agents: list[dict[str, Any]],
         exp_state: dict[str, Any],
-    ) -> tuple[bool, bool, dict[str, Any]]:
+    ) -> tuple[bool, bool, bool, dict[str, Any]]:
         if not buffered:
-            return False, False, exp_state
+            return False, False, False, exp_state
         any_doc = False
         any_tool = False
+        any_economy = False
         for item in buffered:
-            dc, tu, exp_state = await self._commit_turn_outputs(
+            dc, tu, ec, exp_state = await self._commit_turn_outputs(
                 ctx=ctx,
                 exp_id=exp_id,
                 round_num=round_num,
@@ -250,9 +367,11 @@ class SequentialStrategy(ExecutionStrategy):
                 cur_sandbox_env=item["cur_sandbox_env"],
                 exp_state=exp_state,
                 all_agents=all_agents,
+                turn_spent=int(item.get("turn_spent", 0)),
             )
             any_doc = any_doc or dc
             any_tool = any_tool or tu
+            any_economy = any_economy or ec
         sim_msg = ctx.db.add_message(
             experiment_id=exp_id,
             round_num=round_num,
@@ -263,7 +382,7 @@ class SequentialStrategy(ExecutionStrategy):
             event_type="simultaneous_flush",
         )
         ctx.event_bus.publish(exp_id, "message", sim_msg)
-        return any_doc, any_tool, exp_state
+        return any_doc, any_tool, any_economy, exp_state
 
     async def run(self, ctx: RunContext) -> tuple[str, Optional[str], Optional[str]]:
         exp_id = ctx.experiment_id
@@ -275,13 +394,21 @@ class SequentialStrategy(ExecutionStrategy):
         error_message: Optional[str] = None
         exec_mode = str(ctx.execution_mode or "sequential")
         is_simultaneous = exec_mode == "simultaneous"
+        token_budget_enabled = bool((ctx.db.get_experiment(exp_id) or {}).get("token_budget_enabled", False))
 
         while True:
             agents = ctx.db.get_agents(exp_id)
             if not agents:
                 return "error", "no_agents", "Keine Agenten im Experiment vorhanden."
 
-            if round_num > 0 and 0 < pending_start_idx < len(agents):
+            round_pool = [a for a in agents if a.get("status") != "eliminated"] if token_budget_enabled else agents
+            if token_budget_enabled:
+                if len(round_pool) == 0:
+                    return "completed", "all_agents_eliminated", None
+                if len(round_pool) == 1:
+                    return "completed", "last_agent_standing", None
+
+            if round_num > 0 and 0 < pending_start_idx < len(round_pool):
                 # Resume mid-round at the exact agent index that was next
                 start_idx = pending_start_idx
             else:
@@ -291,12 +418,12 @@ class SequentialStrategy(ExecutionStrategy):
 
             # Compute turn order for this round
             if exec_mode == "rotating":
-                shift = (round_num - 1) % len(agents)
-                ordered_agents = agents[shift:] + agents[:shift]
+                shift = (round_num - 1) % len(round_pool)
+                ordered_agents = round_pool[shift:] + round_pool[:shift]
             elif exec_mode == "random":
-                ordered_agents = random.sample(agents, len(agents))
+                ordered_agents = random.sample(round_pool, len(round_pool))
             else:
-                ordered_agents = list(agents)
+                ordered_agents = list(round_pool)
 
             if start_idx == 0 and exec_mode in {"rotating", "random"} and round_num >= 1:
                 mode_label = "Rotating" if exec_mode == "rotating" else "Random"
@@ -326,6 +453,7 @@ class SequentialStrategy(ExecutionStrategy):
             doc_changed_in_round = False
             human_msg_in_round = False
             tool_used_in_round = False
+            economy_event_in_round = False
 
             agent_index = start_idx
             while agent_index < len(ordered_agents):
@@ -336,18 +464,18 @@ class SequentialStrategy(ExecutionStrategy):
                 if ctx.next_forced_agent:
                     forced_name = ctx.next_forced_agent
                     ctx.next_forced_agent = None
-                    rem_idx = next(
-                        (i for i in range(agent_index, len(ordered_agents)) if ordered_agents[i]["name"] == forced_name),
-                        None,
-                    )
-                    if rem_idx is not None:
-                        if rem_idx != agent_index:
-                            chosen = ordered_agents.pop(rem_idx)
-                            ordered_agents.insert(agent_index, chosen)
-                    else:
-                        forced_match = next((a for a in agents if a["name"] == forced_name), None)
-                        if forced_match is not None:
-                            ordered_agents.insert(agent_index, forced_match)
+                    forced_db = next((a for a in ctx.db.get_agents(exp_id) if a["name"] == forced_name), None)
+                    if forced_db is not None and forced_db.get("status") != "eliminated":
+                        rem_idx = next(
+                            (i for i in range(agent_index, len(ordered_agents)) if ordered_agents[i]["name"] == forced_name),
+                            None,
+                        )
+                        if rem_idx is not None:
+                            if rem_idx != agent_index:
+                                chosen = ordered_agents.pop(rem_idx)
+                                ordered_agents.insert(agent_index, chosen)
+                        else:
+                            ordered_agents.insert(agent_index, forced_db)
 
                 agent_snapshot = ordered_agents[agent_index]
 
@@ -379,7 +507,20 @@ class SequentialStrategy(ExecutionStrategy):
                 agent_name = agent_snapshot["name"]
                 all_agents = ctx.db.get_agents(exp_id)
                 current_agent = next(a for a in all_agents if a["name"] == agent_name)
+                if token_budget_enabled and current_agent.get("status") == "eliminated":
+                    agent_index += 1
+                    continue
                 peer_names = [a["name"] for a in all_agents if a["name"] != agent_name]
+                living_peer_names = [
+                    a["name"]
+                    for a in all_agents
+                    if a["name"] != agent_name and (not token_budget_enabled or a.get("status") != "eliminated")
+                ]
+                pre_turn_balances = (
+                    {a["name"]: a.get("token_balance") for a in all_agents}
+                    if token_budget_enabled
+                    else None
+                )
                 next_idx = (agent_index + 1) % len(ordered_agents)
 
                 # Mark agent active
@@ -441,24 +582,31 @@ class SequentialStrategy(ExecutionStrategy):
                 timeout_s = max(2.0, min(60.0, ctx.guard.remaining_seconds()))
                 cur_sandbox_env = str((exp_state or {}).get("sandbox_env") or "none")
                 cur_allowed_tools = set(get_allowed_tools(cur_sandbox_env))
+                call_max_tokens = int(exp_state["max_output_tokens"]) if exp_state else 600
+                if token_budget_enabled and current_agent.get("token_balance") is not None:
+                    call_max_tokens = max(32, min(call_max_tokens, int(current_agent["token_balance"])))
                 provider_context = {
                     "agent_name": agent_name,
                     "agent_index": agent_index,
                     "round_num": round_num,
-                    "peer_names": peer_names,
+                    "peer_names": living_peer_names if token_budget_enabled else peer_names,
                     "title": exp_state["title"] if exp_state else "",
                     "prompt": exp_state["prompt"] if exp_state else "",
                     "latest_human_message": latest_human_text,
                     "stop_event": ctx.stop_event,
                     "reasoning_mandatory": reasoning_mandatory,
                     "sandbox_env": cur_sandbox_env,
+                    "token_budget_enabled": token_budget_enabled,
+                    "agent_token_balance": current_agent.get("token_balance"),
+                    "token_upkeep_per_round": int((exp_state or {}).get("token_upkeep_per_round") or 0),
+                    "all_agents": source_agents,
                 }
 
                 try:
                     result = await ctx.provider.generate(
                         messages=prompt_messages,
                         model=agent_model,
-                        max_output_tokens=int(exp_state["max_output_tokens"]) if exp_state else 600,
+                        max_output_tokens=call_max_tokens,
                         timeout_seconds=timeout_s,
                         context=provider_context,
                     )
@@ -561,7 +709,7 @@ class SequentialStrategy(ExecutionStrategy):
                 parsed = parse_agent_output(
                     result.content,
                     agent_name=agent_name,
-                    valid_peers=set(peer_names),
+                    valid_peers=set(living_peer_names if token_budget_enabled else peer_names),
                     fallback_notes=current_agent.get("working_notes", ""),
                     allowed_tools=cur_allowed_tools if cur_allowed_tools else set(),
                 )
@@ -572,18 +720,24 @@ class SequentialStrategy(ExecutionStrategy):
                 notes_before = str(current_agent.get("working_notes") or "")
                 next_turn_num = int(current_agent.get("turns_completed", 0)) + 1
 
-                updated_agent = ctx.db.update_agent(
-                    exp_id,
-                    agent_name,
-                    status="waiting",
-                    status_note=status_note_final,
-                    working_notes=parsed.working_notes,
-                    turns_completed=next_turn_num,
-                    prompt_tokens=int(current_agent.get("prompt_tokens", 0)) + result.prompt_tokens,
-                    completion_tokens=int(current_agent.get("completion_tokens", 0)) + result.completion_tokens,
-                    total_cost_usd=round(float(current_agent.get("total_cost_usd", 0.0)) + added_cost, 8),
-                    last_active_at=utc_now_iso(),
-                )
+                turn_spent = 0
+                agent_update_fields: dict[str, Any] = {
+                    "status": "waiting",
+                    "status_note": status_note_final,
+                    "working_notes": parsed.working_notes,
+                    "turns_completed": next_turn_num,
+                    "prompt_tokens": int(current_agent.get("prompt_tokens", 0)) + result.prompt_tokens,
+                    "completion_tokens": int(current_agent.get("completion_tokens", 0)) + result.completion_tokens,
+                    "total_cost_usd": round(float(current_agent.get("total_cost_usd", 0.0)) + added_cost, 8),
+                    "last_active_at": utc_now_iso(),
+                }
+                if token_budget_enabled and current_agent.get("token_balance") is not None:
+                    upkeep_now = int((exp_state or {}).get("token_upkeep_per_round") or 0)
+                    turn_spent = max(upkeep_now, int(result.completion_tokens or 0))
+                    new_balance = max(0, int(current_agent["token_balance"]) - turn_spent)
+                    agent_update_fields["token_balance"] = new_balance
+
+                updated_agent = ctx.db.update_agent(exp_id, agent_name, **agent_update_fields)
                 if updated_agent:
                     ctx.event_bus.publish(exp_id, "agent", updated_agent)
 
@@ -631,6 +785,8 @@ class SequentialStrategy(ExecutionStrategy):
                         str(prompt_messages[1]["content"])[:14000] if len(prompt_messages) > 1 else ""
                     ),
                 }
+                if pre_turn_balances is not None:
+                    context_summary["token_balances"] = pre_turn_balances
                 mem_snap = ctx.db.add_turn_snapshot(
                     experiment_id=exp_id,
                     agent_name=agent_name,
@@ -653,10 +809,11 @@ class SequentialStrategy(ExecutionStrategy):
                                 "agent_name": agent_name,
                                 "parsed": parsed,
                                 "cur_sandbox_env": cur_sandbox_env,
+                                "turn_spent": turn_spent,
                             }
                         )
                     else:
-                        dc, tu, exp_state = await self._commit_turn_outputs(
+                        dc, tu, ec, exp_state = await self._commit_turn_outputs(
                             ctx=ctx,
                             exp_id=exp_id,
                             round_num=round_num,
@@ -665,9 +822,15 @@ class SequentialStrategy(ExecutionStrategy):
                             cur_sandbox_env=cur_sandbox_env,
                             exp_state=exp_state or {},
                             all_agents=all_agents,
+                            turn_spent=turn_spent,
                         )
                         doc_changed_in_round = doc_changed_in_round or dc
                         tool_used_in_round = tool_used_in_round or tu
+                        economy_event_in_round = economy_event_in_round or ec
+                        if token_budget_enabled:
+                            alive_after = [a for a in ctx.db.get_agents(exp_id) if a.get("status") != "eliminated"]
+                            if len(alive_after) == 0:
+                                return "completed", "all_agents_eliminated", None
 
                 if parsed.wants_to_continue:
                     round_wants_continue = True
@@ -740,7 +903,7 @@ class SequentialStrategy(ExecutionStrategy):
                 agent_index += 1
 
             if is_simultaneous and buffered_outputs:
-                dc, tu, exp_state = await self._flush_simultaneous_buffer(
+                dc, tu, ec, exp_state = await self._flush_simultaneous_buffer(
                     ctx=ctx,
                     exp_id=exp_id,
                     round_num=round_num,
@@ -750,11 +913,12 @@ class SequentialStrategy(ExecutionStrategy):
                 )
                 doc_changed_in_round = doc_changed_in_round or dc
                 tool_used_in_round = tool_used_in_round or tu
+                economy_event_in_round = economy_event_in_round or ec
 
             if not round_wants_continue:
                 return "completed", "agents_converged", None
 
-            if doc_changed_in_round or human_msg_in_round or tool_used_in_round:
+            if doc_changed_in_round or human_msg_in_round or tool_used_in_round or economy_event_in_round:
                 rounds_without_doc_change = 0
             else:
                 rounds_without_doc_change += 1

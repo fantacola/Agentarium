@@ -27,6 +27,11 @@ function renderExperimentInspector() {
         <div><dt>${escapeHtml(t("ins.maxCalls"))}</dt><dd class="mono">${exp.calls_made} / ${exp.max_calls}</dd></div>
         <div><dt>${escapeHtml(t("ins.budget"))}</dt><dd class="mono">${formatCost(exp.total_cost_usd)} / $${Number(exp.max_cost_usd).toFixed(2)}</dd></div>
         <div><dt>${escapeHtml(t("ins.env"))}</dt><dd>${escapeHtml(sandboxLabel)}</dd></div>
+        ${
+          exp.token_budget_enabled
+            ? `<div><dt>${escapeHtml(t("ins.tokenEconomy"))}</dt><dd class="mono">${Number(exp.initial_token_budget || 0)} tok · −${Number(exp.token_upkeep_per_round || 0)}/turn</dd></div>`
+            : ""
+        }
       </dl>
     </div>
     <div class="inspector-hint">${escapeHtml(t("ins.tip"))}</div>
@@ -100,8 +105,44 @@ function renderAgentInspector(agentName) {
           .join("")}</div>`
       : "";
 
-  const isNext = state.currentExp && state.currentExp.status === "running" && state.currentExp.next_agent === agentName;
-  const isPausedRun = Boolean(state.currentExp && state.currentExp.status === "running" && state.currentExp.is_paused);
+  const isNext =
+    agent.status !== "eliminated" &&
+    state.currentExp &&
+    state.currentExp.status === "running" &&
+    state.currentExp.next_agent === agentName;
+  const isPausedRun = Boolean(
+    agent.status !== "eliminated" &&
+    state.currentExp &&
+    state.currentExp.status === "running" &&
+    state.currentExp.is_paused
+  );
+  const tokenSectionHtml =
+    agent.token_balance != null
+      ? (() => {
+          const bal = Math.max(0, Number(agent.token_balance));
+          const init = Math.max(1, Number(agent.initial_token_budget || bal || 1));
+          const pct = Math.min(100, Math.round((bal / init) * 100));
+          const cls = agent.status === "eliminated" || pct <= 20 ? "tok-danger" : pct <= 50 ? "tok-warn" : "tok-ok";
+          return `
+            <div class="inspector-section">
+              <div class="inspector-kicker">${escapeHtml(t("ins.tokenEconomy"))}</div>
+              <div class="agent-token-row">
+                <div class="agent-token-bar"><div class="agent-token-fill ${cls}" style="width:${pct}%"></div></div>
+                <span class="agent-token-txt mono ${cls}">${bal} / ${init}</span>
+              </div>
+              <dl class="inspector-dl mt-2">
+                <div><dt>${escapeHtml(t("ins.tokensRemaining"))}</dt><dd class="mono">${bal}</dd></div>
+                <div><dt>${escapeHtml(t("ins.tokensSentRecv"))}</dt><dd class="mono">${Number(agent.tokens_sent || 0)} / ${Number(agent.tokens_received || 0)}</dd></div>
+                ${
+                  agent.eliminated_round != null
+                    ? `<div><dt>${escapeHtml(t("ins.eliminatedRound"))}</dt><dd class="mono">R${agent.eliminated_round}</dd></div>`
+                    : ""
+                }
+              </dl>
+            </div>
+          `;
+        })()
+      : "";
   const recentHtml = recent.length
     ? recent
         .map((m) => {
@@ -143,6 +184,8 @@ function renderAgentInspector(agentName) {
       <div class="inspector-focus">${escapeHtml(agent.status_note || "—")}</div>
       ${isPausedRun ? `<button class="btn btn-primary btn-sm mt-2" type="button" data-step-agent="${escapeHtml(agent.name)}">${icon("stepForward", 13)} ${escapeHtml(t("ins.runAgent"))}</button>` : ""}
     </div>
+
+    ${tokenSectionHtml}
 
     <div class="inspector-section">
       <div class="inspector-kicker-row">
@@ -189,6 +232,7 @@ function renderEdgeInspector(edgeData) {
   if (!edgeData) return renderExperimentInspector();
   const kindLabels = {
     direct: t("ins.edgeDirect"),
+    transfer: t("ins.edgeTransfer"),
     board: t("ins.edgeBoard"),
     document: t("ins.edgeDoc"),
     human: t("ins.edgeHuman"),

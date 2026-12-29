@@ -69,7 +69,14 @@ function buildMessageElement(m) {
   }
 
   if (m.kind === "system") {
-    article.classList.add("msg-system");
+    const evType = String(m.event_type || "");
+    if (evType === "token_transfer") {
+      article.classList.add("msg-system", "msg-transfer");
+    } else if (evType === "agent_eliminated") {
+      article.classList.add("msg-system", "msg-eliminated");
+    } else {
+      article.classList.add("msg-system");
+    }
     article.innerHTML = `
       <span class="sys-dot"></span>
       <span class="sys-text">${escapeHtml(m.content)}</span>
@@ -197,6 +204,7 @@ export function renderTelemetry() {
     if ($("active-exec-pill")) $("active-exec-pill").classList.add("hidden");
     $("active-model-pill").classList.add("hidden");
     $("active-sandbox-pill").classList.add("hidden");
+    if ($("active-survival-pill")) $("active-survival-pill").classList.add("hidden");
     if ($("btn-live-report")) $("btn-live-report").classList.add("hidden");
     $("metric-runtime").textContent = "00:00";
     $("metric-runtime-limit").textContent = "—";
@@ -269,6 +277,21 @@ export function renderTelemetry() {
     sandboxPill.classList.add("hidden");
   }
 
+  const survivalPill = $("active-survival-pill");
+  if (survivalPill) {
+    if (exp.token_budget_enabled) {
+      const totalAg = state.agents.size || Number(exp.agent_count || 0);
+      const aliveAg =
+        exp.alive_agent_count != null
+          ? Number(exp.alive_agent_count)
+          : Array.from(state.agents.values()).filter((a) => a.status !== "eliminated").length;
+      survivalPill.textContent = t("lv.aliveBadge", { alive: aliveAg, total: totalAg });
+      survivalPill.classList.remove("hidden");
+    } else {
+      survivalPill.classList.add("hidden");
+    }
+  }
+
   // Round progress bar (within current round + overall calls)
   const rp = exp.round_progress || { done: 0, total: Math.max(1, exp.agent_count || 1) };
   const pct = rp.total > 0 ? Math.min(100, Math.round((rp.done / rp.total) * 100)) : 0;
@@ -329,11 +352,32 @@ export function renderTelemetry() {
 
 function buildAgentCardHtml(a) {
   const isSelected = state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === a.name;
-  const isNext = state.currentExp && state.currentExp.status === "running" && state.currentExp.next_agent === a.name && a.status !== "thinking";
+  const isEliminated = a.status === "eliminated";
+  const isNext =
+    !isEliminated &&
+    state.currentExp &&
+    state.currentExp.status === "running" &&
+    state.currentExp.next_agent === a.name &&
+    a.status !== "thinking";
   const isThinking = a.status === "thinking";
   const contribs = state.messages.filter((m) => m.sender === a.name && (m.kind === "board" || m.kind === "direct")).length;
+
+  let tokenBarHtml = "";
+  if (state.currentExp && state.currentExp.token_budget_enabled && a.token_balance != null) {
+    const bal = Math.max(0, Number(a.token_balance));
+    const init = Math.max(1, Number(a.initial_token_budget || bal || 1));
+    const pct = Math.min(100, Math.round((bal / init) * 100));
+    const cls = isEliminated || pct <= 20 ? "tok-danger" : pct <= 50 ? "tok-warn" : "tok-ok";
+    tokenBarHtml = `
+      <div class="agent-token-row">
+        <div class="agent-token-bar"><div class="agent-token-fill ${cls}" style="width:${pct}%"></div></div>
+        <span class="agent-token-txt mono ${cls}">${escapeHtml(t("lv.tokensLeft", { n: bal }))}</span>
+      </div>
+    `;
+  }
+
   return {
-    className: `agent-card-compact ${isSelected ? "selected" : ""} ${isThinking ? "is-thinking" : ""}`,
+    className: `agent-card-compact ${isSelected ? "selected" : ""} ${isThinking ? "is-thinking" : ""} ${isEliminated ? "is-eliminated" : ""}`,
     html: `
       <div class="agent-compact-row">
         <div class="agent-avatar-wrap">
@@ -346,6 +390,7 @@ function buildAgentCardHtml(a) {
             ${isNext ? `<span class="next-mini">${escapeHtml(t("lv.nextMini"))}</span>` : `<span class="agent-compact-count mono">${contribs}</span>`}
           </div>
           <div class="agent-compact-status">${escapeHtml(isThinking ? getStatusLabel("thinking") : a.status_note || getStatusLabel(a.status))}</div>
+          ${tokenBarHtml}
           <div class="agent-compact-meta mono">
             <span>${escapeHtml(shortModelName(a.model || (state.currentExp && state.currentExp.model)))}</span>
             <span>${formatCost(a.total_cost_usd)}</span>

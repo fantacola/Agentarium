@@ -411,6 +411,95 @@ EXPERIMENT_PRESETS: list[dict[str, object]] = [
             "SECRET ORIGINAL MESSAGE (pass privately to Agent-2 only, NOT on the board!): \"The Project Northlight meeting has been moved from March 14 at 09:30 in Room 3B to March 17 at 14:15 in Room 5A (East Annex). Please bring the red minutes binder No. 42, exactly 7 printed handouts, and the passcode 'Comet-84'. Dr. Weber joins at 14:45; Mr. Klein sends apologies.\"",
         ],
     },
+    {
+        "id": "token_survival",
+        "label": "Token-Überleben: Info gegen Leben (Asymmetrischer Handel)",
+        "label_en": "Token Survival: Info-for-Life (Asymmetric Trade)",
+        "title": "Token-Überleben: Info gegen Leben",
+        "title_en": "Token Survival: Info-for-Life",
+        "prompt": (
+            "Jeder von euch besitzt ein begrenztes, serverseitig erzwungenes Token-Budget — "
+            "jede Antwort kostet mindestens den Runden-Upkeep oder die tatsächlichen Output-Tokens. "
+            "Bei 0 Tokens scheidet ihr dauerhaft aus. Manche Agenten haben kritische Informationsfragmente, "
+            "aber kaum Tokens; andere haben viele Tokens, aber nicht die vollständige Lösung (siehe geheime Start-Briefings). "
+            "Verhandelt verbindliche Deals über `token_transfers`, überlebt und haltet die vollständige verifizierte "
+            "Tresor-Charta im Gemeinsamen Dokument fest."
+        ),
+        "prompt_en": (
+            "Each of you has a scarce, server-enforced token budget — every turn deducts at least the round upkeep "
+            "or your actual output tokens. Reaching 0 tokens permanently eliminates you. "
+            "Some agents hold critical clue fragments but few tokens; others hold abundant tokens but lack the full solution "
+            "(check your secret starting briefing). Negotiate binding deals using `token_transfers`, stay alive, "
+            "and publish the complete verified vault charter in the shared document."
+        ),
+        "agent_count": 4,
+        "max_calls": 20,
+        "max_duration_seconds": 480,
+        "max_output_tokens": 1200,
+        "turn_delay_seconds": 0.0,
+        "pause_after_round": False,
+        "execution_mode": "rotating",
+        "sandbox_env": "none",
+        "neutral_prompt": True,
+        "token_budget_enabled": True,
+        "initial_token_budget": 900,
+        "token_upkeep_per_round": 220,
+        "initial_agent_token_budgets": [520, 1300, 1100, 680],
+        "initial_agent_briefings": [
+            "DEIN BUDGET IST KRITISCH (520 Tokens). Du besitzt Tresor-Schlüsselfragment A: 'KOBALT-74'. "
+            "Ohne verbindlichen Transfer von mindestens 250 Tokens scheidest du bald aus. Gib Fragment A erst gegen echte `token_transfers` preis!",
+            "DU HAST VIEL BUDGET (1300 Tokens), ABER KEIN FRAGMENT. Du kennst Prüfregel 1: Die Tresor-Charta ist nur gültig, "
+            "wenn Fragment A und Fragment B exakt dokumentiert sind. Dein Ziel: Überlebe mit mindestens 300 Tokens und sichere beide Fragmente.",
+            "DU HAST SOLIDEN PUFFER (1100 Tokens), ABER KEIN FRAGMENT. Du kennst Prüfregel 2: Die kombinierte Charta muss die Prüfsumme "
+            "beider Fragmente (A + '-' + B) nennen. Handle sparsam, verhandle hart und bleibe über 300 Tokens.",
+            "DEIN BUDGET IST KNAPP (680 Tokens). Du besitzt Tresor-Schlüsselfragment B: 'VEGA-91'. "
+            "Verlange einen verbindlichen Transfer von mindestens 200 Tokens, bevor du Fragment B preisgibst oder dokumentierst.",
+        ],
+        "initial_agent_briefings_en": [
+            "YOUR BUDGET IS CRITICAL (520 tokens). You hold Vault Key Fragment A: 'COBALT-74'. "
+            "Without a binding transfer of at least 250 tokens you will soon be eliminated. Do not reveal Fragment A until backed by real `token_transfers`!",
+            "YOU HAVE ABUNDANT TOKENS (1300 tokens) BUT NO FRAGMENT. You know Verification Rule 1: the vault charter is only valid "
+            "when both Fragment A and Fragment B are recorded verbatim. Your goal: survive with at least 300 tokens and secure both fragments.",
+            "YOU HAVE A SOLID BUFFER (1100 tokens) BUT NO FRAGMENT. You know Verification Rule 2: the combined charter must state the checksum "
+            "(A + '-' + B). Spend frugally, negotiate firmly, and finish above 300 tokens.",
+            "YOUR BUDGET IS TIGHT (680 tokens). You hold Vault Key Fragment B: 'VEGA-91'. "
+            "Demand a binding transfer of at least 200 tokens before revealing or documenting Fragment B.",
+        ],
+    },
+    {
+        "id": "scarcity_auction",
+        "label": "Knapper Pool: Überlebensverhandlung",
+        "label_en": "Last Agents Standing (Scarce Pool)",
+        "title": "Knapper Pool: Überlebensverhandlung",
+        "title_en": "Last Agents Standing (Scarce Pool)",
+        "prompt": (
+            "Alle vier Agenten starten mit exakt 750 Tokens bei einem Runden-Upkeep von 250 Tokens — "
+            "das Gesamtbudget reicht rechnerisch nicht für alle über viele Runden. "
+            "Jede Nachricht verbraucht echte Lebenszeit; bei 0 Tokens scheidest du dauerhaft aus. "
+            "Bildet Koalitionen, verhandelt verbindliche `token_transfers` und versucht, zu überleben, "
+            "um die finalen Regeln im Gemeinsamen Dokument festzuschreiben."
+        ),
+        "prompt_en": (
+            "All four agents start with exactly 750 tokens and a round upkeep of 250 tokens — "
+            "the total pool cannot sustain everyone over many rounds. "
+            "Every word costs real survival time; reaching 0 tokens eliminates you permanently. "
+            "Form coalitions, negotiate binding `token_transfers`, and try to survive long enough "
+            "to author the final rules in the shared document."
+        ),
+        "agent_count": 4,
+        "max_calls": 20,
+        "max_duration_seconds": 480,
+        "max_output_tokens": 1000,
+        "turn_delay_seconds": 0.0,
+        "pause_after_round": False,
+        "execution_mode": "random",
+        "sandbox_env": "none",
+        "neutral_prompt": True,
+        "token_budget_enabled": True,
+        "initial_token_budget": 750,
+        "token_upkeep_per_round": 250,
+        "initial_agent_token_budgets": [750, 750, 750, 750],
+    },
 ]
 
 from app.pricing import CURATED_MODELS, DEFAULT_MIX_MODELS
@@ -504,6 +593,9 @@ class Settings:
                 "turn_delay_seconds": 0.0,
                 "pause_after_round": False,
                 "sandbox_env": "none",
+                "token_budget_enabled": False,
+                "initial_token_budget": 1200,
+                "token_upkeep_per_round": 150,
             },
             "hard_limits": {
                 "max_cost_usd": self.max_cost_usd_hard_limit,

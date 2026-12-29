@@ -73,6 +73,7 @@ function computeLocalNetworkData() {
   let docCount = 0;
   let toolCount = 0;
   let humanCount = 0;
+  let transferCount = 0;
 
   for (const m of messages) {
     const r = Number(m.round_num || 0);
@@ -81,7 +82,10 @@ function computeLocalNetworkData() {
     const k = String(m.kind || "");
     const content = String(m.content || "");
 
-    if (k === "board" && agentSet.has(s)) {
+    if (m.event_type === "token_transfer" && agentSet.has(s) && rec && agentSet.has(rec)) {
+      transferCount += 1;
+      addEdge(s, rec, "transfer", m.id, r);
+    } else if (k === "board" && agentSet.has(s)) {
       boardCount += 1;
       counts.get(s).sent += 1;
       addEdge(s, "board", "board", m.id, r);
@@ -181,18 +185,18 @@ function computeLocalNetworkData() {
   return {
     nodes: nodePositions,
     edges: Array.from(edgeMap.values()),
-    summary: { boardCount, dmCount, docCount, toolCount, humanCount, maxRoundAvailable },
+    summary: { boardCount, dmCount, docCount, toolCount, humanCount, transferCount, maxRoundAvailable },
   };
 }
 
 function edgeMatchesLens(edge, lens) {
-  if (lens === "direct") return edge.kind === "direct" || edge.kind === "human";
+  if (lens === "direct") return edge.kind === "direct" || edge.kind === "human" || edge.kind === "transfer";
   if (lens === "work") return edge.kind === "document" || edge.kind === "tool" || edge.kind === "board";
   return true;
 }
 
 function edgeGeometry(src, dst, kind) {
-  if (kind === "direct" || (kind === "human" && dst.type === "agent")) {
+  if (kind === "direct" || kind === "transfer" || (kind === "human" && dst.type === "agent")) {
     const dx = dst.x - src.x;
     const dy = dst.y - src.y;
     const dist = Math.hypot(dx, dy) || 1;
@@ -307,7 +311,9 @@ export function renderNetwork() {
       const strokeWidth = Math.min(6.5, 1.4 + Math.sqrt(e.count) * 1.15);
       const isSelected = selectedEdgeKey === e.key;
       const strokeColor =
-        e.kind === "direct"
+        e.kind === "transfer"
+          ? "#F4B860"
+          : e.kind === "direct"
           ? src.color || "#8B83FF"
           : e.kind === "document"
           ? "#3DD6A0"
@@ -317,7 +323,9 @@ export function renderNetwork() {
           ? "#5CC8FF"
           : "var(--border)";
       const dash =
-        e.kind === "direct"
+        e.kind === "transfer"
+          ? "stroke-dasharray='7 3'"
+          : e.kind === "direct"
           ? "stroke-dasharray='6 5'"
           : e.kind === "tool"
           ? "stroke-dasharray='2 5'"
@@ -330,7 +338,7 @@ export function renderNetwork() {
           <title>${escapeHtml(titleText)}</title>
           <path class="net-edge-hit" d="${geom.d}" fill="none" stroke="transparent" stroke-width="16"/>
           <path class="net-edge-line" d="${geom.d}" fill="none" stroke="${escapeHtml(strokeColor)}" stroke-width="${strokeWidth.toFixed(2)}" ${dash}/>
-          ${e.count > 0 && (e.kind === "direct" || isSelected || e.kind === "document" || e.kind === "tool")
+          ${e.count > 0 && (e.kind === "direct" || e.kind === "transfer" || isSelected || e.kind === "document" || e.kind === "tool")
             ? `<g class="net-edge-pill" transform="translate(${geom.mid.x.toFixed(1)}, ${geom.mid.y.toFixed(1)})">
                  <rect x="-11" y="-9" width="22" height="18" rx="9" fill="var(--surface-elevated)" stroke="${escapeHtml(strokeColor)}" stroke-width="1"/>
                  <text text-anchor="middle" dominant-baseline="central" class="net-count-txt">${e.count}</text>
@@ -345,14 +353,15 @@ export function renderNetwork() {
     .map((n) => {
       if (n.type === "agent") {
         const isThinking = n.status === "thinking";
+        const isEliminated = n.status === "eliminated";
         const isSelected = selectedAgentId === n.id;
         const totalOut = n.stats ? n.stats.sent + n.stats.doc + n.stats.tool : 0;
         const labelShort = n.label;
         return `
-          <g class="net-node net-node-agent ${isThinking ? "is-thinking" : ""} ${isSelected ? "selected" : ""}" data-node-id="${escapeHtml(n.id)}" transform="translate(${n.x}, ${n.y})">
+          <g class="net-node net-node-agent ${isThinking ? "is-thinking" : ""} ${isEliminated ? "is-eliminated" : ""} ${isSelected ? "selected" : ""}" data-node-id="${escapeHtml(n.id)}" transform="translate(${n.x}, ${n.y})">
             ${isThinking ? `<circle r="34" fill="${escapeHtml(n.color)}" opacity="0.22" class="net-pulse-halo"/>` : ""}
             ${n.isNext ? `<circle r="30" fill="none" stroke="${escapeHtml(n.color)}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.8"/>` : ""}
-            <circle r="24" fill="var(--surface)" stroke="${escapeHtml(n.color)}" stroke-width="${isSelected ? 3.2 : 2.2}"/>
+            <circle r="24" fill="var(--surface)" stroke="${escapeHtml(n.color)}" stroke-width="${isSelected ? 3.2 : 2.2}" ${isEliminated ? `stroke-dasharray="4 3"` : ""}/>
             <circle r="10" fill="${escapeHtml(n.color)}" opacity="0.85"/>
             <text y="40" text-anchor="middle" class="net-label">${escapeHtml(labelShort)}</text>
             <g transform="translate(18, -18)">
@@ -447,7 +456,11 @@ export function animateMessagePulse(msg) {
   let dstId = null;
   let pulseKind = k;
 
-  if (k === "board") {
+  if (msg.event_type === "token_transfer") {
+    srcId = s;
+    dstId = rec;
+    pulseKind = "transfer";
+  } else if (k === "board") {
     srcId = s;
     dstId = "board";
   } else if (k === "direct") {
@@ -461,12 +474,12 @@ export function animateMessagePulse(msg) {
     dstId = "tools";
     pulseKind = "tool";
   } else if (
-    m.event_type === "doc_update" ||
-    m.event_type === "doc_delete" ||
+    msg.event_type === "doc_update" ||
+    msg.event_type === "doc_delete" ||
     (k === "system" && s === "System" && content.includes(" hat Abschnitt "))
   ) {
     srcId =
-      (m.event_type === "doc_update" || m.event_type === "doc_delete") && rec && lastGraph.nodes.has(rec)
+      (msg.event_type === "doc_update" || msg.event_type === "doc_delete") && rec && lastGraph.nodes.has(rec)
         ? rec
         : content.split(" hat Abschnitt ", 1)[0].trim();
     dstId = "document";
@@ -480,7 +493,9 @@ export function animateMessagePulse(msg) {
 
   const geom = edgeGeometry(src, dst, pulseKind);
   const color =
-    pulseKind === "document" || pulseKind === "human"
+    pulseKind === "transfer"
+      ? "#F4B860"
+      : pulseKind === "document" || pulseKind === "human"
       ? "#3DD6A0"
       : pulseKind === "tool"
       ? "#5CC8FF"
@@ -549,6 +564,7 @@ export function replayRecentPulses() {
         m.sender === "Tool" ||
         m.event_type === "doc_update" ||
         m.event_type === "doc_delete" ||
+        m.event_type === "token_transfer" ||
         String(m.content || "").includes(" hat Abschnitt ")
     )
     .slice(-14);

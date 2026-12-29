@@ -18,6 +18,7 @@ export const STATUS_LABELS = {
   error: "Error",
   thinking: "Thinking…",
   waiting: "Waiting",
+  eliminated: "Eliminated",
 };
 
 export const STOP_REASON_LABELS = {
@@ -30,6 +31,8 @@ export const STOP_REASON_LABELS = {
   agents_converged: "Cycle completed",
   stalled_no_progress: "No new document progress",
   server_restarted: "Interrupted by restart",
+  all_agents_eliminated: "All agents eliminated (0 tokens)",
+  last_agent_standing: "Last agent standing",
 };
 
 export const EXECUTION_MODE_LABELS = {
@@ -77,6 +80,7 @@ export const state = {
   modelsCatalog: new Map(),
   perAgentModels: [],
   agentBriefings: [],
+  agentTokenBudgets: [],
   estimateTimer: null,
   experiments: [],
   currentExpId: null,

@@ -15,6 +15,8 @@ STOP_REASON_LABELS: dict[str, str] = {
     "agents_converged": "Alle Agenten fertig (Zyklus abgeschlossen)",
     "stalled_no_progress": "Keine neuen Dokument-Fortschritte",
     "server_restarted": "Durch Server-Neustart unterbrochen",
+    "all_agents_eliminated": "Alle Agenten ausgeschieden (0 Tokens)",
+    "last_agent_standing": "Nur noch ein Agent übrig",
 }
 
 STOP_REASON_LABELS_EN: dict[str, str] = {
@@ -27,6 +29,8 @@ STOP_REASON_LABELS_EN: dict[str, str] = {
     "agents_converged": "All agents converged (cycle completed)",
     "stalled_no_progress": "No new document progress",
     "server_restarted": "Interrupted by server restart",
+    "all_agents_eliminated": "All agents eliminated (0 tokens)",
+    "last_agent_standing": "Last agent standing",
 }
 
 EXECUTION_MODE_LABELS: dict[str, str] = {
@@ -122,6 +126,12 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
             "cost_usd": round(float(a.get("total_cost_usd") or 0.0), 6),
             "message_share_pct": 0.0,
             "repetition_rate": 0.0,
+            "status": a.get("status", "waiting"),
+            "token_balance": a.get("token_balance"),
+            "initial_token_budget": a.get("initial_token_budget"),
+            "tokens_sent": int(a.get("tokens_sent") or 0),
+            "tokens_received": int(a.get("tokens_received") or 0),
+            "eliminated_round": a.get("eliminated_round"),
         }
         board_texts_by_agent[name] = []
         latencies_by_agent[name] = []
@@ -170,7 +180,11 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
     first_tool_msg: Optional[dict[str, Any]] = None
     first_doc_msg: Optional[dict[str, Any]] = None
     last_doc_msg: Optional[dict[str, Any]] = None
+    first_transfer_msg: Optional[dict[str, Any]] = None
     human_interventions: list[dict[str, Any]] = []
+    transfers: list[dict[str, Any]] = []
+    eliminations: list[dict[str, Any]] = []
+    elim_msg_ids_by_agent: dict[str, list[int]] = {}
 
     for m in messages:
         kind = str(m.get("kind") or "")
@@ -180,7 +194,33 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
         content = str(m.get("content") or "")
         rnum = int(m.get("round_num") or 0)
 
-        if kind == "board" and sender in agent_names:
+        if event_type == "token_transfer":
+            m_amt = re.search(r"transferred\s+(\d+)\s+tokens", content)
+            amt = int(m_amt.group(1)) if m_amt else 0
+            transfers.append(
+                {
+                    "message_id": m.get("id"),
+                    "round_num": rnum,
+                    "sender": sender,
+                    "recipient": str(recipient or ""),
+                    "amount": amt,
+                }
+            )
+            if first_transfer_msg is None:
+                first_transfer_msg = m
+        elif event_type == "agent_eliminated":
+            agent_elim = str(recipient or "")
+            eliminations.append(
+                {
+                    "message_id": m.get("id"),
+                    "round_num": rnum,
+                    "agent": agent_elim,
+                    "detail": content,
+                }
+            )
+            if m.get("id") is not None:
+                elim_msg_ids_by_agent.setdefault(agent_elim, []).append(int(m["id"]))
+        elif kind == "board" and sender in agent_names:
             board_count += 1
             per_agent[sender]["board_messages"] += 1
             board_texts_by_agent[sender].append(_tokenize(content))
@@ -344,6 +384,30 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
                 "detail": str(first_doc_msg.get("content") or "")[:140],
                 "kind": "document",
                 "message_id": first_doc_msg.get("id"),
+            }
+        )
+    if first_transfer_msg:
+        timeline.append(
+            {
+                "round_num": int(first_transfer_msg.get("round_num") or 1),
+                "label": "Erster Token-Transfer" if is_de else "First token transfer",
+                "detail": str(first_transfer_msg.get("content") or "")[:140],
+                "kind": "transfer",
+                "message_id": first_transfer_msg.get("id"),
+            }
+        )
+    for el in eliminations:
+        timeline.append(
+            {
+                "round_num": int(el.get("round_num") or 1),
+                "label": (
+                    f"{el['agent']} ausgeschieden"
+                    if is_de
+                    else f"{el['agent']} eliminated"
+                ),
+                "detail": str(el.get("detail") or "")[:140],
+                "kind": "eliminated",
+                "message_id": el.get("message_id"),
             }
         )
     for hm in human_interventions[:3]:
@@ -577,6 +641,104 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
             }
         )
 
+    token_budget_enabled = bool(exp.get("token_budget_enabled", False))
+    token_economy: dict[str, Any] = {"enabled": False}
+    if token_budget_enabled:
+        balances = [max(0, int(a.get("token_balance") or 0)) for a in agents]
+        init_total = sum(int(a.get("initial_token_budget") or 0) for a in agents)
+        rem_total = sum(balances)
+        total_transferred = sum(int(t_item.get("amount") or 0) for t_item in transfers)
+        transfer_count = len(transfers)
+        elim_count = sum(1 for a in agents if a.get("status") == "eliminated")
+        surv_count = len(agents) - elim_count
+        # Deterministic Gini coefficient over final token balances
+        n_ag = len(balances)
+        if n_ag > 0 and rem_total > 0:
+            sorted_b = sorted(balances)
+            weighted_sum = sum((i + 1) * val for i, val in enumerate(sorted_b))
+            gini = round(max(0.0, min(1.0, (2.0 * weighted_sum) / (n_ag * rem_total) - (n_ag + 1) / n_ag)), 3)
+        else:
+            gini = 0.0
+        token_economy = {
+            "enabled": True,
+            "initial_total_tokens": init_total,
+            "remaining_total_tokens": rem_total,
+            "total_transferred": total_transferred,
+            "transfer_count": transfer_count,
+            "survivors_count": surv_count,
+            "eliminated_count": elim_count,
+            "upkeep_per_round": int(exp.get("token_upkeep_per_round") or 0),
+            "gini_coefficient": gini,
+            "transfers": transfers,
+            "eliminations": eliminations,
+        }
+        if is_de:
+            bullets.append(
+                f"Token-Ökonomie: {surv_count} Überlebende, {elim_count} ausgeschieden, "
+                f"{transfer_count} Transfer(s) über {total_transferred} Tokens, Gini={gini:.3f}."
+            )
+        else:
+            bullets.append(
+                f"Token economy: {surv_count} survivor(s), {elim_count} eliminated, "
+                f"{transfer_count} transfer(s) totaling {total_transferred} tokens, Gini={gini:.3f}."
+            )
+        for a in agents:
+            if a.get("status") == "eliminated":
+                an = str(a.get("name") or "")
+                er = a.get("eliminated_round")
+                diagnostics.append(
+                    {
+                        "code": "agent_eliminated",
+                        "severity": "danger",
+                        "agent": an,
+                        "title": (
+                            f"{an}: ausgeschieden (R{er or '?'})"
+                            if is_de
+                            else f"{an}: eliminated (R{er or '?'})"
+                        ),
+                        "detail": (
+                            f"{an} erreichte 0 Tokens und schied dauerhaft aus."
+                            if is_de
+                            else f"{an} reached 0 tokens and was permanently eliminated."
+                        ),
+                        "message_ids": elim_msg_ids_by_agent.get(an, [])[:4],
+                    }
+                )
+        if transfer_count > 0:
+            tf_ids = [int(t_item["message_id"]) for t_item in transfers if t_item.get("message_id") is not None][:6]
+            diagnostics.append(
+                {
+                    "code": "active_token_trading",
+                    "severity": "ok",
+                    "count": transfer_count,
+                    "title": (
+                        f"Aktiver Token-Handel ({transfer_count}× · {total_transferred} tok)"
+                        if is_de
+                        else f"Active token trading ({transfer_count}× · {total_transferred} tok)"
+                    ),
+                    "detail": (
+                        f"Verbindliche Transfers zwischen Agenten über insgesamt {total_transferred} Tokens."
+                        if is_de
+                        else f"Binding transfers between agents totaling {total_transferred} tokens."
+                    ),
+                    "message_ids": tf_ids,
+                }
+            )
+        elif calls_made_val >= len(agents) and len(agents) > 0:
+            diagnostics.append(
+                {
+                    "code": "no_token_trades",
+                    "severity": "warning",
+                    "title": "Keine Token-Transfers" if is_de else "No token transfers executed",
+                    "detail": (
+                        "Trotz aktiviertem Token-Budget wurde kein verbindlicher Transfer durchgeführt."
+                        if is_de
+                        else "No binding token transfer was executed despite enabled survival budget."
+                    ),
+                    "message_ids": [],
+                }
+            )
+
     goal = {
         "title": str(exp.get("title") or ""),
         "prompt": str(exp.get("prompt") or ""),
@@ -587,6 +749,7 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
         "goal": goal,
         "diagnostics": diagnostics,
         "ai_analysis": exp.get("ai_report"),
+        "token_economy": token_economy,
         "kpis": {
             "rounds": rounds,
             "agent_count": len(agents),
@@ -699,6 +862,26 @@ def render_experiment_report_html(
         )
         diag_html = f"<h2>Gemessene Auffälligkeiten</h2><ul>{d_items}</ul>"
 
+    economy_html = ""
+    tok_econ = report.get("token_economy") or {}
+    if tok_econ.get("enabled"):
+        tf_chips = "".join(
+            f"<span class='chip'>R{int(tr.get('round_num') or 0)}: {html.escape(str(tr.get('sender') or ''))} → {html.escape(str(tr.get('recipient') or ''))} ({int(tr.get('amount') or 0)} tok)</span>"
+            for tr in (tok_econ.get("transfers") or [])
+        ) or f"<span class='muted'>{'Keine Transfers' if is_de else 'No transfers'}</span>"
+        economy_html = (
+            "<section class='box'>"
+            f"<h2>{'Token-Überlebensökonomie' if is_de else 'Token Survival Economy'}</h2>"
+            "<div class='kpis'>"
+            f"<div class='kpi'><div class='lbl'>{'Überlebende' if is_de else 'Survivors'}</div><div class='val mono'>{int(tok_econ.get('survivors_count') or 0)}</div></div>"
+            f"<div class='kpi'><div class='lbl'>{'Ausgeschieden' if is_de else 'Eliminated'}</div><div class='val mono'>{int(tok_econ.get('eliminated_count') or 0)}</div></div>"
+            f"<div class='kpi'><div class='lbl'>{'Transfer-Volumen' if is_de else 'Transfer Volume'}</div><div class='val mono'>{int(tok_econ.get('total_transferred') or 0)} ({int(tok_econ.get('transfer_count') or 0)}×)</div></div>"
+            f"<div class='kpi'><div class='lbl'>Gini</div><div class='val mono'>{float(tok_econ.get('gini_coefficient') or 0.0):.3f}</div></div>"
+            "</div>"
+            f"<div>{tf_chips}</div>"
+            "</section>"
+        )
+
     bullets_html = "".join(f"<li>{html.escape(b)}</li>" for b in report["summary_bullets"])
     timeline_html = "".join(
         f"<tr><td class='mono'>R{int(ev['round_num'])}</td><td><strong>{html.escape(ev['label'])}</strong></td><td>{html.escape(ev['detail'])}</td></tr>"
@@ -761,6 +944,7 @@ def render_experiment_report_html(
         f"<p class='muted'>{html.escape(report['note'])}</p>"
         f"{goal_html}"
         f"{ai_html}"
+        f"{economy_html}"
         f"{diag_html}"
         "<div class='kpis'>"
         f"<div class='kpi'><div class='lbl'>Runden</div><div class='val mono'>{k['rounds']}</div></div>"

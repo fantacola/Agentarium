@@ -33,6 +33,8 @@ STOP_REASON_MESSAGES: dict[str, str] = {
     "provider_error": "Model call failed (zero automatic retries).",
     "agents_converged": "All agents signaled the current cycle is complete.",
     "stalled_no_progress": "2 consecutive rounds without new document changes or human input — loop stopped automatically.",
+    "all_agents_eliminated": "All agents ran out of tokens and were eliminated.",
+    "last_agent_standing": "Only one surviving agent remains — survival cycle concluded.",
 }
 
 
@@ -79,7 +81,22 @@ class ExperimentManager:
 
         agent_list = agents if agents is not None else self.db.get_agents(str(out.get("id") or ""))
         total = len(agent_list) if agent_list else int(out.get("agent_count", 0) or 0)
-        if total > 0:
+        if out.get("token_budget_enabled") and agent_list:
+            active_pool = [a for a in agent_list if a.get("status") != "eliminated"]
+            out["alive_agent_count"] = len(active_pool)
+            pool_total = len(active_pool)
+            if pool_total > 0:
+                next_idx = int(out.get("next_agent_index", 0) or 0) % pool_total
+                out["next_agent"] = active_pool[next_idx]["name"]
+                done = next_idx
+                if next_idx == 0 and int(out.get("calls_made", 0) or 0) > 0 and out.get("status") != "running":
+                    done = pool_total
+                out["round_progress"] = {"done": done, "total": pool_total}
+            else:
+                out["next_agent"] = None
+                out["round_progress"] = {"done": 0, "total": 0}
+        elif total > 0:
+            out["alive_agent_count"] = total
             next_idx = int(out.get("next_agent_index", 0) or 0) % total
             out["next_agent"] = agent_list[next_idx]["name"] if agent_list else f"Agent-{next_idx + 1}"
             done = next_idx
@@ -87,6 +104,7 @@ class ExperimentManager:
                 done = total
             out["round_progress"] = {"done": done, "total": total}
         else:
+            out["alive_agent_count"] = 0
             out["next_agent"] = None
             out["round_progress"] = {"done": 0, "total": 0}
         return out
@@ -139,6 +157,10 @@ class ExperimentManager:
         sandbox_env: str = "none",
         execution_mode: str = "sequential",
         neutral_prompt: bool = False,
+        token_budget_enabled: bool = False,
+        initial_token_budget: int = 1200,
+        token_upkeep_per_round: int = 150,
+        initial_agent_token_budgets: Optional[list[int]] = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if self.get_active_experiment_id() is not None:
@@ -154,6 +176,17 @@ class ExperimentManager:
 
             if initial_agent_briefings is not None and len(initial_agent_briefings) > agent_count:
                 raise ValueError(f"initial_agent_briefings may contain at most {agent_count} entries.")
+
+            resolved_token_budgets: Optional[list[int]] = None
+            if token_budget_enabled and initial_agent_token_budgets is not None:
+                if len(initial_agent_token_budgets) != agent_count:
+                    raise ValueError(f"initial_agent_token_budgets must contain exactly {agent_count} entries.")
+                resolved_token_budgets = []
+                for v in initial_agent_token_budgets:
+                    iv = int(v)
+                    if iv < 200 or iv > 50000:
+                        raise ValueError("Each agent starting token budget must be between 200 and 50000.")
+                    resolved_token_budgets.append(iv)
 
             resolved_models: list[str]
             if agent_models:
@@ -187,6 +220,10 @@ class ExperimentManager:
                 sandbox_env=resolved_sandbox_env,
                 sandbox_state=initial_sandbox_state,
                 neutral_prompt=bool(neutral_prompt),
+                token_budget_enabled=bool(token_budget_enabled),
+                initial_token_budget=int(initial_token_budget),
+                token_upkeep_per_round=int(token_upkeep_per_round),
+                initial_agent_token_budgets=resolved_token_budgets,
             )
             exp_id = created["experiment"]["id"]
             now = utc_now_iso()
@@ -213,6 +250,13 @@ class ExperimentManager:
                 if mode == "demo"
                 else ("LOCAL LLM — $0.00" if mode == "local" else "LIVE — OpenRouter")
             )
+            survival_suffix = ""
+            if token_budget_enabled:
+                if resolved_token_budgets:
+                    budget_desc = ", ".join(f"A{i+1}:{b}" for i, b in enumerate(resolved_token_budgets))
+                else:
+                    budget_desc = str(int(initial_token_budget))
+                survival_suffix = f" Token Survival: ON (start={budget_desc}, upkeep={int(token_upkeep_per_round)}/turn)."
             sys_msg = self.db.add_message(
                 experiment_id=exp_id,
                 round_num=0,
@@ -221,7 +265,7 @@ class ExperimentManager:
                 kind="system",
                 content=(
                     f"Experiment started ({mode_label}). "
-                    f"Agents: {agent_count}, Model(s): {model_desc}, Limits: {max_calls} calls / {max_duration_seconds}s / ${max_cost_usd:.2f}.{tempo_suffix}{sandbox_suffix}"
+                    f"Agents: {agent_count}, Model(s): {model_desc}, Limits: {max_calls} calls / {max_duration_seconds}s / ${max_cost_usd:.2f}.{tempo_suffix}{sandbox_suffix}{survival_suffix}"
                 ),
             )
 
@@ -312,7 +356,13 @@ class ExperimentManager:
                     )
 
             agents = self.db.get_agents(exp_id)
-            agent_count = max(1, len(agents) if agents else int(exp.get("agent_count", 4) or 4))
+            if exp.get("token_budget_enabled"):
+                alive_agents = [a for a in agents if a.get("status") != "eliminated"]
+                if len(alive_agents) < 2:
+                    raise ValueError("Cannot continue: fewer than 2 surviving agents remain.")
+                agent_count = len(alive_agents)
+            else:
+                agent_count = max(1, len(agents) if agents else int(exp.get("agent_count", 4) or 4))
             next_idx = int(exp.get("next_agent_index", 0) or 0) % agent_count
             remaining_hard = max(0, self.settings.max_calls_hard_limit - int(exp["calls_made"]))
 
@@ -425,9 +475,12 @@ class ExperimentManager:
             raise ValueError("Single-step is only available for a running/paused experiment.")
         ctx = self._active_ctx
         if agent_name:
-            valid_names = {a["name"] for a in self.db.get_agents(exp_id)}
-            if agent_name not in valid_names:
+            all_agents = self.db.get_agents(exp_id)
+            target_agent = next((a for a in all_agents if a["name"] == agent_name), None)
+            if target_agent is None:
                 raise ValueError(f"Unknown agent: {agent_name}")
+            if target_agent.get("status") == "eliminated":
+                raise ValueError(f"{agent_name} has been eliminated (0 tokens remaining).")
             ctx.next_forced_agent = agent_name
         else:
             ctx.next_forced_agent = None
