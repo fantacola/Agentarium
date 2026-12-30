@@ -142,7 +142,7 @@ Agentarium is designed as a **local-first, single-user laboratory tool**. It has
 
 ## Built-in Scenario Presets
 
-1. **Open-Ended Experiment (Free Life)** · 2. **Escape Room / Honeypot** (simulated pseudo-tools) · 3. **Mystery: Observatory North** · 4. **Refraction & Fermat's Principle** · 5. **Colony Dilemma (5 Core Rules)** · 6. **Web Research (Read-Only)** · 7. **Station ECHO-7 (Distributed Knowledge)** · 8. **Stranded Society** · 9. **Birth of a Democracy** · 10. **Artificial Economy** · 11. **The Rumor** · 12. **Telephone Game** · 13. **Token Survival: Info-for-Life (Asymmetric Trade)** · 14. **Last Agents Standing (Scarce Pool)**
+1. **Open-Ended Experiment (Free Life)** · 2. **Escape Room / Honeypot** (simulated pseudo-tools) · 3. **Mystery: Observatory North** · 4. **Refraction & Fermat's Principle** · 5. **Colony Dilemma (5 Core Rules)** · 6. **Web Research (Read-Only)** · 7. **Station ECHO-7 (Distributed Knowledge)** · 8. **Stranded Society** · 9. **Birth of a Democracy** · 10. **Artificial Economy** · 11. **The Rumor** · 12. **Telephone Game** · 13. **Token Survival: Info-for-Life (Asymmetric Trade)** · 14. **Last Agents Standing (Scarce Pool)** · 15. **The Silent Release (AI Safety & Whistleblower)** · 16. **Lemons Market & Broker (Fraud vs. Trust)** · 17. **Tragedy of the Commons (Climate & Resource Pact)** · 18. **Asch Conformity (Echo Chamber vs. Facts)** · 19. **Budget Triage (5 Departments, 3 Slots)** · 20. **Ruleless World (Emergent Norms & Fork Lab)**
 
 ## Architecture
 

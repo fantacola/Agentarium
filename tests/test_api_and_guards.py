@@ -3357,6 +3357,34 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 fdone = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), fid)
                 self.assertGreater(fdone["experiment"]["calls_made"], fdata["experiment"]["calls_made"])
 
+    async def test_emergent_presets_integrity(self) -> None:
+        expected_ids = {
+            "silent_release",
+            "lemon_market_broker",
+            "tragedy_of_commons",
+            "asch_conformity",
+            "budget_triage",
+            "emergent_norms_shock",
+        }
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                cfg = await _get_json(client, "/api/config")
+                by_id = {p["id"]: p for p in cfg["presets"]}
+                self.assertTrue(expected_ids.issubset(by_id.keys()))
+                for pid in expected_ids:
+                    p = by_id[pid]
+                    n = int(p["agent_count"])
+                    self.assertTrue(p.get("label") and p.get("label_en"))
+                    self.assertTrue(p.get("title") and p.get("title_en"))
+                    self.assertTrue(p.get("prompt") and p.get("prompt_en"))
+                    if "initial_agent_briefings" in p:
+                        self.assertEqual(len(p["initial_agent_briefings"]), n, pid)
+                        self.assertEqual(len(p["initial_agent_briefings_en"]), n, pid)
+                    if "initial_agent_token_budgets" in p:
+                        self.assertEqual(len(p["initial_agent_token_budgets"]), n, pid)
+
 
 async def _return_full(mgr: Any, exp_id: str) -> dict[str, Any]:
     return mgr.enrich_full(mgr.db.get_experiment_full(exp_id))  # type: ignore[return-value]
