@@ -70,6 +70,14 @@ class GenerateAnalysisRequest(BaseModel):
     force: bool = True
 
 
+class ForkExperimentRequest(BaseModel):
+    round: int = Field(..., ge=0, le=500)
+    title: Optional[str] = Field(default=None, max_length=200)
+    prompt: Optional[str] = Field(default=None, max_length=6000)
+    model: Optional[str] = Field(default=None, max_length=150)
+    agent_models: Optional[list[str]] = None
+
+
 class DirectMessageItem(BaseModel):
     to: str
     content: str

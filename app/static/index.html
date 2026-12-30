@@ -282,6 +282,7 @@
               <span id="active-model-pill" class="tag tag-subtle mono hidden"></span>
               <span id="active-sandbox-pill" class="tag tag-subtle hidden"></span>
               <span id="active-survival-pill" class="tag tag-survival hidden"></span>
+              <button id="active-fork-pill" class="tag tag-fork hidden" type="button"></button>
             </div>
             <div class="live-progress-row">
               <span id="round-progress-text" class="progress-text">Round 0</span>
@@ -367,6 +368,7 @@
                 <div class="segmented segmented-sm" role="tablist" aria-label="Visualization mode">
                   <button class="seg-btn active" data-visual-tab="timeline" type="button" data-i18n="vis.timeline">Timeline</button>
                   <button class="seg-btn" data-visual-tab="network" type="button" data-i18n="vis.network">Network</button>
+                  <button class="seg-btn" data-visual-tab="metrics" type="button" data-i18n="vis.metrics">Metrics</button>
                 </div>
                 <div id="network-lens-group" class="segmented segmented-sm hidden" role="tablist" aria-label="Network lens">
                   <button class="seg-btn active" data-network-lens="all" type="button" data-i18n="net.all">All</button>
@@ -390,6 +392,7 @@
             </div>
             <div id="timeline-canvas-wrap" class="timeline-canvas-wrap"></div>
             <div id="network-canvas-wrap" class="network-canvas-wrap hidden"></div>
+            <div id="metrics-canvas-wrap" class="metrics-canvas-wrap hidden"></div>
             <div id="timeline-legend" class="network-legend"></div>
             <div id="network-legend" class="network-legend hidden">
               <div class="legend-items">

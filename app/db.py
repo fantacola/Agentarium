@@ -276,6 +276,30 @@ class Database:
                     conn.execute("ALTER TABLE experiments ADD COLUMN initial_token_budget INTEGER NOT NULL DEFAULT 2400")
                 if "token_upkeep_per_round" not in exp_cols_post:
                     conn.execute("ALTER TABLE experiments ADD COLUMN token_upkeep_per_round INTEGER NOT NULL DEFAULT 350")
+                if "parent_run_id" not in exp_cols_post:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN parent_run_id TEXT DEFAULT NULL")
+                if "forked_from_round" not in exp_cols_post:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN forked_from_round INTEGER DEFAULT NULL")
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS document_revisions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        experiment_id TEXT NOT NULL,
+                        round_num INTEGER NOT NULL DEFAULT 0,
+                        section_key TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        order_index INTEGER NOT NULL DEFAULT 100,
+                        content TEXT NOT NULL DEFAULT '',
+                        author TEXT NOT NULL DEFAULT '',
+                        version INTEGER NOT NULL DEFAULT 1,
+                        action TEXT NOT NULL DEFAULT 'upsert',
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY (experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_doc_revisions_exp_round
+                        ON document_revisions(experiment_id, round_num, id);
+                    """
+                )
                 agent_cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
                 if "model" not in agent_cols:
                     conn.execute("ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT ''")
@@ -308,6 +332,10 @@ class Database:
         d["initial_token_budget"] = int(d.get("initial_token_budget", 2400) or 2400)
         d["token_upkeep_per_round"] = int(
             d.get("token_upkeep_per_round", 350) if d.get("token_upkeep_per_round") is not None else 350
+        )
+        d["parent_run_id"] = str(d["parent_run_id"]) if d.get("parent_run_id") else None
+        d["forked_from_round"] = (
+            int(d["forked_from_round"]) if d.get("forked_from_round") is not None else None
         )
         raw_ai = str(d.get("ai_report_json") or "")
         d["ai_report_json"] = raw_ai
@@ -571,6 +599,7 @@ class Database:
         mode: str = "replace",
         find: str = "",
         replace_with: str = "",
+        round_num: int = 0,
     ) -> dict[str, Any]:
         import re as _re
 
@@ -681,6 +710,14 @@ class Database:
                         """,
                         (new_title, new_order, new_content, author, new_version, now, ex["id"]),
                     )
+                    conn.execute(
+                        """
+                        INSERT INTO document_revisions (
+                            experiment_id, round_num, section_key, title, order_index, content, author, version, action, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'upsert', ?)
+                        """,
+                        (experiment_id, int(round_num), norm_key, new_title, new_order, new_content, author, new_version, now),
+                    )
                     row = conn.execute("SELECT * FROM document_sections WHERE id = ?", (ex["id"],)).fetchone()
                     conn.commit()
                     out = dict(row)
@@ -701,18 +738,27 @@ class Database:
                         """,
                         (experiment_id, norm_key, new_title, new_order, initial_content, author, now),
                     )
+                    conn.execute(
+                        """
+                        INSERT INTO document_revisions (
+                            experiment_id, round_num, section_key, title, order_index, content, author, version, action, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'upsert', ?)
+                        """,
+                        (experiment_id, int(round_num), norm_key, new_title, new_order, initial_content, author, now),
+                    )
                     row = conn.execute("SELECT * FROM document_sections WHERE id = ?", (cur.lastrowid,)).fetchone()
                     conn.commit()
                     return dict(row)
             finally:
                 conn.close()
 
-    def delete_document_section(self, experiment_id: str, section_key: str) -> Optional[dict[str, Any]]:
+    def delete_document_section(self, experiment_id: str, section_key: str, round_num: int = 0) -> Optional[dict[str, Any]]:
         import re as _re
 
         norm_key = _re.sub(r"[^a-z0-9_-]+", "-", (section_key or "").strip().lower()).strip("-_")[:80]
         if not norm_key:
             return None
+        now = utc_now_iso()
         with self._lock:
             conn = self._connect()
             try:
@@ -723,10 +769,408 @@ class Database:
                 if not row:
                     return None
                 conn.execute("DELETE FROM document_sections WHERE id = ?", (row["id"],))
+                conn.execute(
+                    """
+                    INSERT INTO document_revisions (
+                        experiment_id, round_num, section_key, title, order_index, content, author, version, action, created_at
+                    ) VALUES (?, ?, ?, ?, ?, '', ?, ?, 'delete', ?)
+                    """,
+                    (
+                        experiment_id,
+                        int(round_num),
+                        norm_key,
+                        row["title"],
+                        row["order_index"],
+                        row["author"],
+                        int(row["version"]) + 1,
+                        now,
+                    ),
+                )
                 conn.commit()
                 return dict(row)
             finally:
                 conn.close()
+
+    def fork_experiment(
+        self,
+        source_exp_id: str,
+        *,
+        fork_round: int,
+        title: Optional[str] = None,
+        prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        agent_models: Optional[list[str]] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Create a new stopped experiment forked from source_exp_id at end of fork_round."""
+        src_full = self.get_experiment_full(source_exp_id)
+        if not src_full:
+            return None
+        src_exp = src_full["experiment"]
+        src_agents = src_full.get("agents") or []
+        src_messages = src_full.get("messages") or []
+        src_calls = src_full.get("model_calls") or []
+        src_snaps = src_full.get("memory_snapshots") or []
+        src_docs = src_full.get("document_sections") or []
+
+        max_round_available = max(
+            [int(src_exp.get("current_round") or 0)]
+            + [int(m.get("round_num") or 0) for m in src_messages]
+            + [int(c.get("round_num") or 0) for c in src_calls]
+        )
+        r_fork = int(fork_round)
+        if r_fork < 0 or r_fork > max_round_available:
+            raise ValueError(f"Fork round must be between 0 and {max_round_available}.")
+
+        f_messages = [m for m in src_messages if int(m.get("round_num") or 0) <= r_fork]
+        f_calls = [
+            c
+            for c in src_calls
+            if int(c.get("round_num") or 0) <= r_fork and str(c.get("agent_name") or "") != "Evaluator"
+        ]
+        f_snaps_ids = {int(s["id"]) for s in src_snaps if int(s.get("round_num") or 0) <= r_fork}
+
+        calls_made = len(f_calls)
+        prompt_tokens = sum(int(c.get("prompt_tokens") or 0) for c in f_calls)
+        completion_tokens = sum(int(c.get("completion_tokens") or 0) for c in f_calls)
+        total_tokens = sum(int(c.get("total_tokens") or 0) for c in f_calls)
+        total_cost = round(sum(float(c.get("reported_cost_usd") or 0.0) for c in f_calls), 8)
+
+        new_title = (title or "").strip()[:200] or f"{src_exp['title']} (Fork R{r_fork})"
+        new_prompt = (prompt or "").strip()[:6000] or src_exp["prompt"]
+        token_budget_enabled = bool(src_exp.get("token_budget_enabled", False))
+        upkeep = int(src_exp.get("token_upkeep_per_round") or 0)
+
+        # Resolve per-agent models
+        resolved_models: list[str] = []
+        for idx, a in enumerate(src_agents):
+            if agent_models and idx < len(agent_models) and str(agent_models[idx] or "").strip():
+                resolved_models.append(str(agent_models[idx]).strip()[:150])
+            elif model and str(model).strip():
+                resolved_models.append(str(model).strip()[:150])
+            else:
+                resolved_models.append(str(a.get("model") or src_exp.get("model") or "").strip()[:150])
+        unique_models = list(dict.fromkeys(m for m in resolved_models if m))
+        display_model = (
+            unique_models[0]
+            if len(unique_models) == 1
+            else (f"Mix ({len(unique_models)} models)" if len(unique_models) > 1 else str(src_exp.get("model") or ""))
+        )
+
+        # Reconstruct per-agent token balances, transfers, elimination, working notes, usage
+        agent_names = {a["name"] for a in src_agents}
+        bal_map: dict[str, Optional[int]] = {}
+        init_map: dict[str, Optional[int]] = {}
+        sent_map: dict[str, int] = {a["name"]: 0 for a in src_agents}
+        recv_map: dict[str, int] = {a["name"]: 0 for a in src_agents}
+        elim_round_map: dict[str, Optional[int]] = {a["name"]: None for a in src_agents}
+
+        for a in src_agents:
+            if token_budget_enabled:
+                ib = int(
+                    a["initial_token_budget"]
+                    if a.get("initial_token_budget") is not None
+                    else (src_exp.get("initial_token_budget") or 2400)
+                )
+                init_map[a["name"]] = ib
+                bal_map[a["name"]] = ib
+            else:
+                init_map[a["name"]] = None
+                bal_map[a["name"]] = None
+
+        if token_budget_enabled and r_fork > 0:
+            for r in range(1, r_fork + 1):
+                for c in f_calls:
+                    if int(c.get("round_num") or 0) != r:
+                        continue
+                    an = str(c.get("agent_name") or "")
+                    if an in bal_map and bal_map[an] is not None:
+                        spend = max(upkeep, int(c.get("completion_tokens") or 0))
+                        bal_map[an] = max(0, int(bal_map[an]) - spend)  # type: ignore[arg-type]
+                for m in f_messages:
+                    if int(m.get("round_num") or 0) != r:
+                        continue
+                    if str(m.get("event_type") or "") == "token_transfer":
+                        s_name = str(m.get("sender") or "")
+                        r_name = str(m.get("recipient") or "")
+                        m_amt = re.search(r"transferred\s+(\d+)\s+tokens", str(m.get("content") or ""))
+                        amt = int(m_amt.group(1)) if m_amt else 0
+                        if amt > 0 and s_name in agent_names and r_name in agent_names:
+                            if bal_map[s_name] is not None:
+                                bal_map[s_name] = max(0, int(bal_map[s_name]) - amt)  # type: ignore[arg-type]
+                            if bal_map[r_name] is not None:
+                                bal_map[r_name] = int(bal_map[r_name]) + amt  # type: ignore[arg-type]
+                            sent_map[s_name] += amt
+                            recv_map[r_name] += amt
+                for a in src_agents:
+                    an = a["name"]
+                    if elim_round_map[an] is None and bal_map[an] == 0:
+                        elim_round_map[an] = r
+
+        now = utc_now_iso()
+        new_exp_id = str(uuid.uuid4())
+        with self._lock:
+            conn = self._connect()
+            try:
+                src_raw_snaps = conn.execute(
+                    "SELECT * FROM agent_turn_snapshots WHERE experiment_id = ? AND round_num <= ? ORDER BY id ASC",
+                    (source_exp_id, r_fork),
+                ).fetchall()
+                src_revs = conn.execute(
+                    "SELECT * FROM document_revisions WHERE experiment_id = ? AND round_num <= ? ORDER BY id ASC",
+                    (source_exp_id, r_fork),
+                ).fetchall()
+                any_src_revs = conn.execute(
+                    "SELECT 1 FROM document_revisions WHERE experiment_id = ? LIMIT 1",
+                    (source_exp_id,),
+                ).fetchone()
+
+                latest_snap_by_agent: dict[str, sqlite3.Row] = {}
+                for sr in src_raw_snaps:
+                    latest_snap_by_agent[str(sr["agent_name"])] = sr
+
+                conn.execute(
+                    """
+                    INSERT INTO experiments (
+                        id, title, prompt, mode, provider, model, agent_count,
+                        execution_mode, status, stop_reason, error_message,
+                        max_calls, max_duration_seconds, max_output_tokens, max_cost_usd,
+                        calls_made, prompt_tokens, completion_tokens, total_tokens,
+                        total_cost_usd, cost_missing, current_round, active_agent,
+                        turn_delay_seconds, pause_after_round, sandbox_env, sandbox_state,
+                        next_agent_index, is_favorite, is_archived, ai_report_json, neutral_prompt,
+                        token_budget_enabled, initial_token_budget, token_upkeep_per_round,
+                        parent_run_id, forked_from_round, created_at, started_at, ended_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stopped', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, 0, 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_exp_id,
+                        new_title,
+                        new_prompt,
+                        src_exp["mode"],
+                        src_exp["provider"],
+                        display_model,
+                        len(src_agents),
+                        src_exp.get("execution_mode", "sequential"),
+                        max(int(src_exp.get("max_calls") or 0), calls_made),
+                        int(src_exp.get("max_duration_seconds") or 480),
+                        int(src_exp.get("max_output_tokens") or 1200),
+                        float(src_exp.get("max_cost_usd") or 2.0),
+                        calls_made,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                        total_cost,
+                        r_fork,
+                        float(src_exp.get("turn_delay_seconds") or 0.0),
+                        int(bool(src_exp.get("pause_after_round", False))),
+                        str(src_exp.get("sandbox_env") or "none"),
+                        str(src_exp.get("sandbox_state") or ""),
+                        int(bool(src_exp.get("neutral_prompt", False))),
+                        int(token_budget_enabled),
+                        int(src_exp.get("initial_token_budget") or 2400),
+                        upkeep,
+                        source_exp_id,
+                        r_fork,
+                        now,
+                        src_exp.get("started_at") or now,
+                        now,
+                    ),
+                )
+
+                for idx, a in enumerate(src_agents):
+                    an = a["name"]
+                    ag_calls = [c for c in f_calls if str(c.get("agent_name") or "") == an]
+                    ls = latest_snap_by_agent.get(an)
+                    notes = str(ls["working_notes_after"]) if ls is not None else ""
+                    snote = str(ls["status_note"]) if ls is not None else "Ready"
+                    er = elim_round_map[an]
+                    status = "eliminated" if er is not None else "waiting"
+                    if er is not None:
+                        snote = f"Eliminated in Round {er} (0 tokens)"
+                    conn.execute(
+                        """
+                        INSERT INTO agents (
+                            id, experiment_id, name, color, model, status, status_note, working_notes,
+                            turns_completed, prompt_tokens, completion_tokens, total_cost_usd, last_active_at,
+                            token_balance, initial_token_budget, tokens_sent, tokens_received, eliminated_round
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            str(uuid.uuid4()),
+                            new_exp_id,
+                            an,
+                            a.get("color", "#8B83FF"),
+                            resolved_models[idx],
+                            status,
+                            snote,
+                            notes,
+                            len(ag_calls),
+                            sum(int(c.get("prompt_tokens") or 0) for c in ag_calls),
+                            sum(int(c.get("completion_tokens") or 0) for c in ag_calls),
+                            round(sum(float(c.get("reported_cost_usd") or 0.0) for c in ag_calls), 8),
+                            ag_calls[-1].get("created_at") if ag_calls else None,
+                            bal_map[an],
+                            init_map[an],
+                            sent_map[an],
+                            recv_map[an],
+                            er,
+                        ),
+                    )
+
+                for m in f_messages:
+                    conn.execute(
+                        """
+                        INSERT INTO messages (experiment_id, round_num, sender, recipient, kind, content, event_type, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            new_exp_id,
+                            int(m.get("round_num") or 0),
+                            str(m.get("sender") or "System"),
+                            m.get("recipient"),
+                            str(m.get("kind") or "system"),
+                            str(m.get("content") or ""),
+                            str(m.get("event_type") or ""),
+                            str(m.get("created_at") or now),
+                        ),
+                    )
+
+                conn.execute(
+                    """
+                    INSERT INTO messages (experiment_id, round_num, sender, recipient, kind, content, event_type, created_at)
+                    VALUES (?, ?, 'System', NULL, 'system', ?, 'fork_origin', ?)
+                    """,
+                    (
+                        new_exp_id,
+                        r_fork,
+                        f'Forked from "{src_exp["title"]}" at Round {r_fork}.',
+                        now,
+                    ),
+                )
+
+                for c in f_calls:
+                    conn.execute(
+                        """
+                        INSERT INTO model_calls (
+                            experiment_id, agent_name, round_num, provider, model,
+                            prompt_tokens, completion_tokens, total_tokens,
+                            reported_cost_usd, latency_ms, status, error_message, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            new_exp_id,
+                            str(c.get("agent_name") or ""),
+                            int(c.get("round_num") or 0),
+                            str(c.get("provider") or src_exp["provider"]),
+                            str(c.get("model") or display_model),
+                            int(c.get("prompt_tokens") or 0),
+                            int(c.get("completion_tokens") or 0),
+                            int(c.get("total_tokens") or 0),
+                            c.get("reported_cost_usd"),
+                            int(c.get("latency_ms") or 0),
+                            str(c.get("status") or "ok"),
+                            c.get("error_message"),
+                            str(c.get("created_at") or now),
+                        ),
+                    )
+
+                for sr in src_raw_snaps:
+                    if int(sr["id"]) not in f_snaps_ids:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO agent_turn_snapshots (
+                            experiment_id, agent_name, round_num, turn_num,
+                            working_notes_before, working_notes_after, status_note,
+                            visible_message_count, document_section_count,
+                            context_summary_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            new_exp_id,
+                            sr["agent_name"],
+                            int(sr["round_num"]),
+                            int(sr["turn_num"]),
+                            sr["working_notes_before"],
+                            sr["working_notes_after"],
+                            sr["status_note"],
+                            int(sr["visible_message_count"]),
+                            int(sr["document_section_count"]),
+                            sr["context_summary_json"],
+                            sr["created_at"],
+                        ),
+                    )
+
+                if any_src_revs:
+                    replayed: dict[str, dict[str, Any]] = {}
+                    for rev in src_revs:
+                        conn.execute(
+                            """
+                            INSERT INTO document_revisions (
+                                experiment_id, round_num, section_key, title, order_index,
+                                content, author, version, action, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_exp_id,
+                                int(rev["round_num"]),
+                                rev["section_key"],
+                                rev["title"],
+                                int(rev["order_index"]),
+                                rev["content"],
+                                rev["author"],
+                                int(rev["version"]),
+                                rev["action"],
+                                rev["created_at"],
+                            ),
+                        )
+                        if rev["action"] == "delete":
+                            replayed.pop(rev["section_key"], None)
+                        else:
+                            replayed[rev["section_key"]] = dict(rev)
+                    for sec in replayed.values():
+                        conn.execute(
+                            """
+                            INSERT INTO document_sections (
+                                experiment_id, section_key, title, order_index, content, author, version, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_exp_id,
+                                sec["section_key"],
+                                sec["title"],
+                                int(sec["order_index"]),
+                                sec["content"],
+                                sec["author"],
+                                int(sec["version"]),
+                                sec["created_at"],
+                            ),
+                        )
+                elif r_fork > 0:
+                    # Legacy run without revision history: preserve current document sections
+                    for sec in src_docs:
+                        conn.execute(
+                            """
+                            INSERT INTO document_sections (
+                                experiment_id, section_key, title, order_index, content, author, version, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_exp_id,
+                                sec["section_key"],
+                                sec["title"],
+                                int(sec.get("order_index") or 100),
+                                sec.get("content", ""),
+                                sec.get("author", ""),
+                                int(sec.get("version") or 1),
+                                sec.get("updated_at") or now,
+                            ),
+                        )
+
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_experiment_full(new_exp_id)
 
     def get_experiment_full(self, exp_id: str) -> Optional[dict[str, Any]]:
         exp = self.get_experiment(exp_id)

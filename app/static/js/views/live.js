@@ -216,6 +216,7 @@ export function renderTelemetry() {
     $("active-model-pill").classList.add("hidden");
     $("active-sandbox-pill").classList.add("hidden");
     if ($("active-survival-pill")) $("active-survival-pill").classList.add("hidden");
+    if ($("active-fork-pill")) $("active-fork-pill").classList.add("hidden");
     if ($("btn-live-report")) $("btn-live-report").classList.add("hidden");
     $("metric-runtime").textContent = "00:00";
     $("metric-runtime-limit").textContent = "—";
@@ -300,6 +301,18 @@ export function renderTelemetry() {
       survivalPill.classList.remove("hidden");
     } else {
       survivalPill.classList.add("hidden");
+    }
+  }
+
+  const forkPill = $("active-fork-pill");
+  if (forkPill) {
+    if (exp.parent_run_id) {
+      forkPill.textContent = t("fork.badge", { r: Number(exp.forked_from_round || 0) });
+      forkPill.dataset.parentRunId = exp.parent_run_id;
+      forkPill.classList.remove("hidden");
+    } else {
+      forkPill.dataset.parentRunId = "";
+      forkPill.classList.add("hidden");
     }
   }
 
@@ -764,7 +777,7 @@ export async function doSendHumanMessage(andResume = false) {
   }
 }
 
-export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggleLeft, onToggleRight, onToggleDocSplit, onToggleFocus, onAgentSelectionChanged }) {
+export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggleLeft, onToggleRight, onToggleDocSplit, onToggleFocus, onAgentSelectionChanged, onOpenParentRun }) {
   $("btn-live-pause").addEventListener("click", doPause);
   $("btn-live-resume").addEventListener("click", doResume);
   $("btn-step-turn").addEventListener("click", () => doStep("turn"));
@@ -772,6 +785,12 @@ export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggl
   $("btn-live-continue").addEventListener("click", () => doContinueRound(null, { onContinued }));
   if ($("btn-live-report")) {
     $("btn-live-report").addEventListener("click", () => onOpenReport?.());
+  }
+  if ($("active-fork-pill")) {
+    $("active-fork-pill").addEventListener("click", (ev) => {
+      const pid = ev.currentTarget.dataset.parentRunId;
+      if (pid) onOpenParentRun?.(pid);
+    });
   }
   $("btn-live-stop").addEventListener("click", async () => {
     const res = await doStop();

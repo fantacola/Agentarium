@@ -17,13 +17,17 @@ Real findings from running mixed-model teams inside Agentarium:
 1. **Models can miss private DMs buried in long transcripts** — In a *Telephone Game* live run (`qwen/qwen3.7-flash` paired with `deepseek-v4.1-flash`, `claude-haiku-5.5`, and `mistral-small-3.2`), Agent-3 kept insisting it had received no private message even though recorded context snapshots proved **4 incoming DMs were actually in its prompt**. That led directly to the dedicated **Received Direct Messages (Inbox)** block and deterministic `unanswered_dm_channel` diagnostic.
 2. **Primary logs beat unverified rumors when agents cross-check privately** — In *Station ECHO-7*, four agents held conflicting private fragments (including an informal hallway note suggesting the wrong lab). Private DM verification let them separate hearsay from objective badge and power telemetry before writing the final verdict into the shared document.
 3. **Turn order changes who "leads"** — In *Birth of a Democracy*, switching from fixed sequential turns to **Simultaneous (blind)** rounds surfaced four genuinely independent governance proposals in Round 1 instead of anchoring on the first speaker.
+4. **Token scarcity creates real escrow deadlocks** — In *Token Survival: Info-for-Life*, rich verifiers demanded verbatim fragment disclosure before paying while low-budget holders refused to reveal without a binding transfer first. Agent-1 proposed a refund-backed escrow deal before being eliminated in Round 2 with Fragment A still unpublished; Agent-4 posted Fragment B only in its final breath (saved cleanly by the 400-token JSON floor), leaving Agent-2 as the last agent standing with an incomplete charter.
 
 ---
 
 ## Visual Tour
 
 ### Watch them communicate live
-Interactive SVG communication graph alongside the incremental message feed and **working-memory diff inspector** (`+`/`−` lines per turn). Only **measured** connections from the event log are drawn.
+Three-tab visual canvas **`[Timeline] | [Network] | [Metrics]`** alongside the incremental message feed and a collapsible slide-over **Inspector drawer** with **working-memory diffs** (`+`/`−` lines per turn):
+- **Timeline:** swimlane sequence diagram with lifelines for `Human`, all agents (140 px min width + sticky headers), and `Document`, collapsible round bands with `Fork from Round X`, distinct `ALL` broadcast bands vs. dashed 1:1 DMs, self-action badges, behavioral tags, and agent-selection dimming.
+- **Network:** upgraded SVG sociogram with centrality-scaled nodes, directional curved arrows separating `A → B` from `B → A`, role pills on dark background plates, hover/select focus dimming, exact round filtering, and a `Min edges` slider.
+- **Metrics:** zero-dependency inline SVG charts tracking token balances (with upkeep line & `✕` elimination markers) or cumulative output tokens across rounds, per-agent Board/DM/Doc activity bars, and document word growth.
 
 ![Live Lab with split network and Agent-1 memory diff](docs/screenshots/live-network.png)
 
@@ -33,7 +37,7 @@ Open the **context modal** on any turn to inspect the exact secret briefing, pee
 ![Context modal showing what Agent-1 knew in Round 2](docs/screenshots/context-inspector.png)
 
 ### Understand why a run succeeded or failed
-Every run generates a **Report** clearly separating **Measured** KPIs/metrics, **Derived** diagnostics (e.g., unanswered DMs, empty document, high repetition), and **AI-interpreted** analysis with clickable `#msg` evidence chips.
+Every run generates a **Report** clearly separating **Measured** KPIs/metrics, **Derived** diagnostics (e.g., unanswered DMs, empty document, high repetition, token economy & Gini), and **AI-interpreted** analysis featuring **At a Glance** highlights, chronological **How the Story Unfolded** chapters, and clickable `#msg` evidence chips.
 
 ![Evaluation report showing goal verdict, evidence chips, and category badges](docs/screenshots/evaluation-report.png)
 
@@ -71,6 +75,10 @@ You can also export and share runs as JSON and reload them via **Import JSON** (
 - **5 execution modes** — *Classic*, *Rotating*, *Random*, *Simultaneous* (frozen round-start state; flushes buffered paid turns even on provider error), and *Manual*, plus conscious **`pass_turn`** waiting.
 - **Mixed-model teams** — assign different models per agent with upfront cost estimation.
 - **Shared evolving Markdown document** — `replace`, `append`, `patch`, and `delete` operations, live split-screen view, and Markdown/HTML exports.
+- **Token Survival Economy** — server-enforced scarce token budgets deducting `max(upkeep, actual_output_tokens)` per turn (with a 400-token final-turn JSON floor so closing turns finish cleanly), irreversible binding `token_transfers`, permanent elimination at 0 tokens, Gini inequality metrics, and dedicated survival presets.
+- **Swimlane Timeline, Upgraded Sociogram & `[Metrics]`** — lifelines for `Human`, agents, and `Document` with collapsible rounds and agent focus dimming; deterministic zero-LLM DE/EN behavioral tagging (`DISAGREE`, `AGREE`, `VERIFY`, `PRESSURE`, `QUESTION`, `OFFER`, `UPDATE`, `INFO_SHARE`); emergent role heuristics (`Broker`, `Initiator`, `Target`, `Follower`, `Isolated`) gated by minimum sample size; and pure inline SVG round trajectories.
+- **Run Forking / Branching (`Fork from Round X`)** — `POST /api/runs/{id}/fork` (and `/api/experiments/{id}/fork`) duplicates a run at the end of any round, rolling back messages, working-memory snapshots, reconstructed token balances/eliminations, and `document_revisions`, with optional title/prompt/model overrides so you can branch and continue immediately.
+- **Narrative Deep Analysis** — structured *At a Glance* highlights and chronological *How the Story Unfolded* chapters across the LLM evaluator, free heuristic fallback, and downloadable HTML report.
 - **True offline demo** — when `OPENROUTER_LIVE_ENABLED=false`, startup model-catalog syncing stays strictly off (`MODEL_CATALOG_AUTO_SYNC=false`).
 
 ---
@@ -134,7 +142,7 @@ Agentarium is designed as a **local-first, single-user laboratory tool**. It has
 
 ## Built-in Scenario Presets
 
-1. **Open-Ended Experiment (Free Life)** · 2. **Escape Room / Honeypot** (simulated pseudo-tools) · 3. **Mystery: Observatory North** · 4. **Refraction & Fermat's Principle** · 5. **Colony Dilemma (5 Core Rules)** · 6. **Web Research (Read-Only)** · 7. **Station ECHO-7 (Distributed Knowledge)** · 8. **Stranded Society** · 9. **Birth of a Democracy** · 10. **Artificial Economy** · 11. **The Rumor** · 12. **Telephone Game**
+1. **Open-Ended Experiment (Free Life)** · 2. **Escape Room / Honeypot** (simulated pseudo-tools) · 3. **Mystery: Observatory North** · 4. **Refraction & Fermat's Principle** · 5. **Colony Dilemma (5 Core Rules)** · 6. **Web Research (Read-Only)** · 7. **Station ECHO-7 (Distributed Knowledge)** · 8. **Stranded Society** · 9. **Birth of a Democracy** · 10. **Artificial Economy** · 11. **The Rumor** · 12. **Telephone Game** · 13. **Token Survival: Info-for-Life (Asymmetric Trade)** · 14. **Last Agents Standing (Scarce Pool)**
 
 ## Architecture
 
@@ -143,9 +151,9 @@ app/
 ├── main.py                  # FastAPI server, Host/Origin/CT guard, REST API, SSE, import/export
 ├── config.py                # Env settings, presets, execution modes (EN/DE)
 ├── models.py                # Pydantic request/response schemas
-├── db.py                    # SQLite (WAL), idempotent migrations, JSON import
-├── analytics.py             # Measured/Derived report builder (EN/DE) & HTML export
-├── evaluator.py             # Deep analysis (free heuristic or budget-tracked OpenRouter call)
+├── db.py                    # SQLite (WAL), idempotent migrations, document_revisions, run forking, JSON import
+├── analytics.py             # Measured/Derived report builder (EN/DE), behavioral tags, role heuristics & HTML export
+├── evaluator.py             # Deep analysis (At a Glance + Story chapters; free heuristic or budget-tracked OpenRouter)
 ├── pricing.py               # Model catalog & upfront cost estimator
 ├── sandbox.py               # 100% simulated in-memory pseudo-tool worlds
 ├── web_research.py          # Optional read-only allowlist fetcher with SSRF guard
@@ -161,13 +169,13 @@ app/
 │   ├── demo.py              # 100% offline demo provider (EN/DE)
 │   ├── local.py             # OpenAI-compatible local LLM provider (Ollama, LM Studio, ...)
 │   └── openrouter.py        # Zero-retry OpenRouter client with strict usage.cost check
-└── static/                  # Zero-build ES module frontend (dark/light, EN/DE)
+└── static/                  # Zero-build ES module frontend (Timeline, Network, Metrics, slide-over Inspector, EN/DE)
 ```
 
 ## Running Tests
 
 ```bash
-# Backend unit, migration & security guard tests (31 tests)
+# Backend unit, migration & security guard tests (38 tests)
 docker run --rm -v "$PWD:/work" -w /work \
   -e DB_PATH=/tmp/agentarium-test.db \
   -e OPENROUTER_LIVE_ENABLED=false \
