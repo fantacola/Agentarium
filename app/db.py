@@ -273,9 +273,9 @@ class Database:
                 if "token_budget_enabled" not in exp_cols_post:
                     conn.execute("ALTER TABLE experiments ADD COLUMN token_budget_enabled INTEGER NOT NULL DEFAULT 0")
                 if "initial_token_budget" not in exp_cols_post:
-                    conn.execute("ALTER TABLE experiments ADD COLUMN initial_token_budget INTEGER NOT NULL DEFAULT 1200")
+                    conn.execute("ALTER TABLE experiments ADD COLUMN initial_token_budget INTEGER NOT NULL DEFAULT 2400")
                 if "token_upkeep_per_round" not in exp_cols_post:
-                    conn.execute("ALTER TABLE experiments ADD COLUMN token_upkeep_per_round INTEGER NOT NULL DEFAULT 150")
+                    conn.execute("ALTER TABLE experiments ADD COLUMN token_upkeep_per_round INTEGER NOT NULL DEFAULT 350")
                 agent_cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
                 if "model" not in agent_cols:
                     conn.execute("ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT ''")
@@ -305,9 +305,9 @@ class Database:
         d["is_archived"] = bool(d.get("is_archived", 0))
         d["neutral_prompt"] = bool(d.get("neutral_prompt", 0))
         d["token_budget_enabled"] = bool(d.get("token_budget_enabled", 0))
-        d["initial_token_budget"] = int(d.get("initial_token_budget", 1200) or 1200)
+        d["initial_token_budget"] = int(d.get("initial_token_budget", 2400) or 2400)
         d["token_upkeep_per_round"] = int(
-            d.get("token_upkeep_per_round", 150) if d.get("token_upkeep_per_round") is not None else 150
+            d.get("token_upkeep_per_round", 350) if d.get("token_upkeep_per_round") is not None else 350
         )
         raw_ai = str(d.get("ai_report_json") or "")
         d["ai_report_json"] = raw_ai
@@ -390,8 +390,8 @@ class Database:
         sandbox_state: str = "",
         neutral_prompt: bool = False,
         token_budget_enabled: bool = False,
-        initial_token_budget: int = 1200,
-        token_upkeep_per_round: int = 150,
+        initial_token_budget: int = 2400,
+        token_upkeep_per_round: int = 350,
         initial_agent_token_budgets: Optional[list[int]] = None,
     ) -> dict[str, Any]:
         exp_id = str(uuid.uuid4())
@@ -1217,11 +1217,11 @@ class Database:
                         int(bool(exp_in.get("is_archived", False))),
                         int(bool(exp_in.get("neutral_prompt", False))),
                         int(bool(exp_in.get("token_budget_enabled", False))),
-                        int(exp_in.get("initial_token_budget") or 1200),
+                        int(exp_in.get("initial_token_budget") or 2400),
                         int(
                             exp_in.get("token_upkeep_per_round")
                             if exp_in.get("token_upkeep_per_round") is not None
-                            else 150
+                            else 350
                         ),
                     ),
                 )
@@ -1403,7 +1403,7 @@ class Database:
                         ai_raw = None
                 if isinstance(ai_raw, dict):
                     ai_copy = json.loads(json.dumps(ai_raw))
-                    for list_key in ("what_worked", "what_went_wrong"):
+                    for list_key in ("story", "what_worked", "what_went_wrong"):
                         if isinstance(ai_copy.get(list_key), list):
                             for item in ai_copy[list_key]:
                                 if isinstance(item, dict) and isinstance(item.get("evidence_ids"), list):

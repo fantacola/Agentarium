@@ -66,6 +66,8 @@ export function savePrefs() {
         density: state.density,
         leftSidebarOpen: state.leftSidebarOpen,
         inspectorOpen: state.inspectorOpen,
+        visualTab: state.visualTab,
+        liveSubView: state.liveSubView,
       })
     );
   } catch {
@@ -95,9 +97,13 @@ export const state = {
 
   // Navigation & layout
   activeView: "live", // overview | create | live | document
-  liveSubView: "feed", // feed | network | split-network
+  liveSubView: ["feed", "network", "split-network"].includes(prefs.liveSubView) ? prefs.liveSubView : "split-network",
+  visualTab: prefs.visualTab === "network" ? "network" : "timeline", // timeline | network
   networkLens: "all", // all | direct | work
   networkMaxRound: null,
+  networkMinEdges: 1,
+  collapsedTimelineRounds: new Set(),
+  selectedMessageId: null,
   memoryHistoryOpen: false,
   selectedMemorySnapshotId: null,
   lang: prefs.lang === "de" ? "de" : "en",

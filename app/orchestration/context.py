@@ -123,15 +123,16 @@ def build_agent_messages(
         token_rule_block = (
             "\nTOKEN SURVIVAL BUDGET (server-enforced):\n"
             f"- Every turn deducts max({upkeep}, actual_output_tokens) from your token balance.\n"
-            "- Your max output tokens per turn are dynamically capped at your remaining balance — verbosity literally consumes your survival budget.\n"
+            "- `actual_output_tokens` counts your ENTIRE JSON response (including `working_notes`, `direct_messages`, `board_message`, and `document_updates`) — keeping every field concise directly preserves your survival budget.\n"
+            "- Your max output tokens per turn scale down with your remaining balance (with a 400-token floor so your final JSON closes cleanly before elimination).\n"
             f"- Setting \"pass_turn\": true minimizes output tokens, but still costs the minimum round upkeep ({upkeep} tokens).\n"
             "- If your balance reaches 0, you are permanently eliminated and can no longer speak, act, or complete your goal.\n"
-            "- To make binding transfers to living peers, include \"token_transfers\": [{\"to\": \"Agent-X\", \"amount\": 200, \"reason\": \"short note\"}]. "
+            "- To make binding transfers to living peers, include \"token_transfers\": [{\"to\": \"Agent-X\", \"amount\": 500, \"reason\": \"short note\"}]. "
             "Transfers execute immediately up to your post-turn balance, are irreversible, and cannot target eliminated agents. "
             "Promises in chat are NOT binding unless backed by `token_transfers`.\n"
         )
         transfer_schema_line = (
-            '  "token_transfers": [{"to": "Agent-X", "amount": 200, "reason": "Short reason (optional)"}],\n'
+            '  "token_transfers": [{"to": "Agent-X", "amount": 500, "reason": "Short reason (optional)"}],\n'
         )
     else:
         token_rule_block = ""

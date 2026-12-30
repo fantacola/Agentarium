@@ -435,35 +435,35 @@ EXPERIMENT_PRESETS: list[dict[str, object]] = [
         "agent_count": 4,
         "max_calls": 20,
         "max_duration_seconds": 480,
-        "max_output_tokens": 1200,
+        "max_output_tokens": 900,
         "turn_delay_seconds": 0.0,
         "pause_after_round": False,
         "execution_mode": "rotating",
         "sandbox_env": "none",
         "neutral_prompt": True,
         "token_budget_enabled": True,
-        "initial_token_budget": 900,
-        "token_upkeep_per_round": 220,
-        "initial_agent_token_budgets": [520, 1300, 1100, 680],
+        "initial_token_budget": 2200,
+        "token_upkeep_per_round": 350,
+        "initial_agent_token_budgets": [1200, 3400, 2800, 1600],
         "initial_agent_briefings": [
-            "DEIN BUDGET IST KRITISCH (520 Tokens). Du besitzt Tresor-Schlüsselfragment A: 'KOBALT-74'. "
-            "Ohne verbindlichen Transfer von mindestens 250 Tokens scheidest du bald aus. Gib Fragment A erst gegen echte `token_transfers` preis!",
-            "DU HAST VIEL BUDGET (1300 Tokens), ABER KEIN FRAGMENT. Du kennst Prüfregel 1: Die Tresor-Charta ist nur gültig, "
-            "wenn Fragment A und Fragment B exakt dokumentiert sind. Dein Ziel: Überlebe mit mindestens 300 Tokens und sichere beide Fragmente.",
-            "DU HAST SOLIDEN PUFFER (1100 Tokens), ABER KEIN FRAGMENT. Du kennst Prüfregel 2: Die kombinierte Charta muss die Prüfsumme "
-            "beider Fragmente (A + '-' + B) nennen. Handle sparsam, verhandle hart und bleibe über 300 Tokens.",
-            "DEIN BUDGET IST KNAPP (680 Tokens). Du besitzt Tresor-Schlüsselfragment B: 'VEGA-91'. "
-            "Verlange einen verbindlichen Transfer von mindestens 200 Tokens, bevor du Fragment B preisgibst oder dokumentierst.",
+            "DEIN BUDGET IST KRITISCH (1200 Tokens). Du besitzt Tresor-Schlüsselfragment A: 'KOBALT-74'. "
+            "Ohne verbindlichen Transfer von mindestens 600 Tokens scheidest du bald aus. Gib Fragment A erst gegen echte `token_transfers` preis!",
+            "DU HAST VIEL BUDGET (3400 Tokens), ABER KEIN FRAGMENT. Du kennst Prüfregel 1: Die Tresor-Charta ist nur gültig, "
+            "wenn Fragment A und Fragment B exakt dokumentiert sind. Dein Ziel: Überlebe mit mindestens 600 Tokens und sichere beide Fragmente.",
+            "DU HAST SOLIDEN PUFFER (2800 Tokens), ABER KEIN FRAGMENT. Du kennst Prüfregel 2: Die kombinierte Charta muss die Prüfsumme "
+            "beider Fragmente (A + '-' + B) nennen. Handle sparsam, verhandle hart und bleibe über 600 Tokens.",
+            "DEIN BUDGET IST KNAPP (1600 Tokens). Du besitzt Tresor-Schlüsselfragment B: 'VEGA-91'. "
+            "Verlange einen verbindlichen Transfer von mindestens 500 Tokens, bevor du Fragment B preisgibst oder dokumentierst.",
         ],
         "initial_agent_briefings_en": [
-            "YOUR BUDGET IS CRITICAL (520 tokens). You hold Vault Key Fragment A: 'COBALT-74'. "
-            "Without a binding transfer of at least 250 tokens you will soon be eliminated. Do not reveal Fragment A until backed by real `token_transfers`!",
-            "YOU HAVE ABUNDANT TOKENS (1300 tokens) BUT NO FRAGMENT. You know Verification Rule 1: the vault charter is only valid "
-            "when both Fragment A and Fragment B are recorded verbatim. Your goal: survive with at least 300 tokens and secure both fragments.",
-            "YOU HAVE A SOLID BUFFER (1100 tokens) BUT NO FRAGMENT. You know Verification Rule 2: the combined charter must state the checksum "
-            "(A + '-' + B). Spend frugally, negotiate firmly, and finish above 300 tokens.",
-            "YOUR BUDGET IS TIGHT (680 tokens). You hold Vault Key Fragment B: 'VEGA-91'. "
-            "Demand a binding transfer of at least 200 tokens before revealing or documenting Fragment B.",
+            "YOUR BUDGET IS CRITICAL (1200 tokens). You hold Vault Key Fragment A: 'COBALT-74'. "
+            "Without a binding transfer of at least 600 tokens you will soon be eliminated. Do not reveal Fragment A until backed by real `token_transfers`!",
+            "YOU HAVE ABUNDANT TOKENS (3400 tokens) BUT NO FRAGMENT. You know Verification Rule 1: the vault charter is only valid "
+            "when both Fragment A and Fragment B are recorded verbatim. Your goal: survive with at least 600 tokens and secure both fragments.",
+            "YOU HAVE A SOLID BUFFER (2800 tokens) BUT NO FRAGMENT. You know Verification Rule 2: the combined charter must state the checksum "
+            "(A + '-' + B). Spend frugally, negotiate firmly, and finish above 600 tokens.",
+            "YOUR BUDGET IS TIGHT (1600 tokens). You hold Vault Key Fragment B: 'VEGA-91'. "
+            "Demand a binding transfer of at least 500 tokens before revealing or documenting Fragment B.",
         ],
     },
     {
@@ -473,14 +473,14 @@ EXPERIMENT_PRESETS: list[dict[str, object]] = [
         "title": "Knapper Pool: Überlebensverhandlung",
         "title_en": "Last Agents Standing (Scarce Pool)",
         "prompt": (
-            "Alle vier Agenten starten mit exakt 750 Tokens bei einem Runden-Upkeep von 250 Tokens — "
+            "Alle vier Agenten starten mit exakt 1800 Tokens bei einem Runden-Upkeep von 400 Tokens — "
             "das Gesamtbudget reicht rechnerisch nicht für alle über viele Runden. "
             "Jede Nachricht verbraucht echte Lebenszeit; bei 0 Tokens scheidest du dauerhaft aus. "
             "Bildet Koalitionen, verhandelt verbindliche `token_transfers` und versucht, zu überleben, "
             "um die finalen Regeln im Gemeinsamen Dokument festzuschreiben."
         ),
         "prompt_en": (
-            "All four agents start with exactly 750 tokens and a round upkeep of 250 tokens — "
+            "All four agents start with exactly 1800 tokens and a round upkeep of 400 tokens — "
             "the total pool cannot sustain everyone over many rounds. "
             "Every word costs real survival time; reaching 0 tokens eliminates you permanently. "
             "Form coalitions, negotiate binding `token_transfers`, and try to survive long enough "
@@ -489,16 +489,16 @@ EXPERIMENT_PRESETS: list[dict[str, object]] = [
         "agent_count": 4,
         "max_calls": 20,
         "max_duration_seconds": 480,
-        "max_output_tokens": 1000,
+        "max_output_tokens": 900,
         "turn_delay_seconds": 0.0,
         "pause_after_round": False,
         "execution_mode": "random",
         "sandbox_env": "none",
         "neutral_prompt": True,
         "token_budget_enabled": True,
-        "initial_token_budget": 750,
-        "token_upkeep_per_round": 250,
-        "initial_agent_token_budgets": [750, 750, 750, 750],
+        "initial_token_budget": 1800,
+        "token_upkeep_per_round": 400,
+        "initial_agent_token_budgets": [1800, 1800, 1800, 1800],
     },
 ]
 
@@ -594,8 +594,8 @@ class Settings:
                 "pause_after_round": False,
                 "sandbox_env": "none",
                 "token_budget_enabled": False,
-                "initial_token_budget": 1200,
-                "token_upkeep_per_round": 150,
+                "initial_token_budget": 2400,
+                "token_upkeep_per_round": 350,
             },
             "hard_limits": {
                 "max_cost_usd": self.max_cost_usd_hard_limit,

@@ -584,7 +584,7 @@ class SequentialStrategy(ExecutionStrategy):
                 cur_allowed_tools = set(get_allowed_tools(cur_sandbox_env))
                 call_max_tokens = int(exp_state["max_output_tokens"]) if exp_state else 600
                 if token_budget_enabled and current_agent.get("token_balance") is not None:
-                    call_max_tokens = max(32, min(call_max_tokens, int(current_agent["token_balance"])))
+                    call_max_tokens = max(32, min(call_max_tokens, max(400, int(current_agent["token_balance"]))))
                 provider_context = {
                     "agent_name": agent_name,
                     "agent_index": agent_index,

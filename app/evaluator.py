@@ -49,6 +49,43 @@ def _clean_point_list(raw: Any, valid_ids: set[int], max_items: int = 6) -> list
     return out
 
 
+def _clean_highlights(raw: Any, max_items: int = 5) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        txt = str(item or "").strip()
+        if txt:
+            out.append(txt[:240])
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _clean_story_list(raw: Any, valid_ids: set[int], max_items: int = 6) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rounds = str(item.get("rounds") or "").strip()[:40]
+        title = str(item.get("title") or "").strip()[:120]
+        summary = str(item.get("summary") or item.get("text") or "").strip()[:650]
+        if title or summary:
+            out.append(
+                {
+                    "rounds": rounds,
+                    "title": title,
+                    "summary": summary,
+                    "evidence_ids": _clean_evidence_ids(item.get("evidence_ids"), valid_ids),
+                }
+            )
+        if len(out) >= max_items:
+            break
+    return out
+
+
 def _build_per_agent_dm_receipt_summary(
     agents: list[dict[str, Any]],
     messages: list[dict[str, Any]],
@@ -429,10 +466,198 @@ def _build_heuristic_analysis(
             else "Run a control experiment with a different execution mode (e.g., Rotating vs. Simultaneous) to isolate ordering effects."
         )
 
+    tok_econ = report.get("token_economy") or {}
+    tok_enabled = bool(tok_econ.get("enabled"))
+    failed_transfers = [
+        m for m in messages if str(m.get("event_type") or "") == "token_transfer_failed"
+    ]
+    highlights: list[str] = []
+    rounds_total = int(k.get("rounds") or 0)
+    cost_total = float(k.get("total_cost_usd") or 0.0)
+    if lang == "de":
+        highlights.append(
+            f"Ende: {stop_reason or '—'} nach {rounds_total} Runden ({calls_made}/{max_calls} Aufrufe, ${cost_total:.4f})."
+        )
+    else:
+        highlights.append(
+            f"Outcome: {stop_reason or '—'} after {rounds_total} rounds ({calls_made}/{max_calls} calls, ${cost_total:.4f})."
+        )
+    if tok_enabled:
+        survivors = [a for a in agents if a.get("status") != "eliminated"]
+        elim_list = sorted(
+            [a for a in agents if a.get("status") == "eliminated"],
+            key=lambda x: (int(x.get("eliminated_round") or 999), str(x.get("name") or "")),
+        )
+        gini_val = float(tok_econ.get("gini_coefficient") or 0.0)
+        if survivors:
+            surv_txt = ", ".join(
+                f"{a['name']} ({_short_model(str(a.get('model') or ''))}, {int(a.get('token_balance') or 0)}/{int(a.get('initial_token_budget') or 0)} tok)"
+                for a in survivors[:4]
+            )
+            highlights.append(
+                f"{'Überlebende' if lang == 'de' else 'Survivors'}: {surv_txt} (Gini = {gini_val:.2f})."
+            )
+        else:
+            highlights.append(
+                f"{'Überlebende: keine (alle ausgeschieden)' if lang == 'de' else 'Survivors: none (all eliminated)'} (Gini = {gini_val:.2f})."
+            )
+        if elim_list:
+            chain = " → ".join(
+                f"{a['name']} (R{int(a.get('eliminated_round') or 0)})" for a in elim_list
+            )
+            highlights.append(
+                f"{'Ausgeschieden' if lang == 'de' else 'Eliminated'}: {chain}."
+            )
+        tf_cnt = int(tok_econ.get("transfer_count") or 0)
+        tf_vol = int(tok_econ.get("total_transferred") or 0)
+        rej_cnt = len(failed_transfers)
+        if lang == "de":
+            highlights.append(
+                f"Bindende Transfers: {tf_cnt} ({tf_vol} tok) · Abgelehnt: {rej_cnt}."
+            )
+        else:
+            highlights.append(
+                f"Binding transfers: {tf_cnt} ({tf_vol} tok) · Rejected: {rej_cnt}."
+            )
+    else:
+        if lang == "de":
+            highlights.append(
+                f"Kommunikation: {board_count} Board-Posts, {dm_count} DMs, {doc_count} Dokument-Abschnitte."
+            )
+            if diagnostics:
+                highlights.append(f"Gemessene Auffälligkeiten: {len(diagnostics)}.")
+        else:
+            highlights.append(
+                f"Communication: {board_count} board posts, {dm_count} DMs, {doc_count} document sections."
+            )
+            if diagnostics:
+                highlights.append(f"Measured diagnostics: {len(diagnostics)}.")
+    highlights = highlights[:5]
+
+    # Build deterministic chronological story chapters (up to 5) from messages by round
+    round_nums = sorted({int(m.get("round_num") or 0) for m in messages if int(m.get("round_num") or 0) > 0})
+    story: list[dict[str, Any]] = []
+    if round_nums:
+        # Group into at most 5 contiguous buckets
+        n_rounds = len(round_nums)
+        if n_rounds <= 5:
+            buckets = [[rn] for rn in round_nums]
+        else:
+            buckets = []
+            for idx in range(5):
+                start_i = (idx * n_rounds) // 5
+                end_i = ((idx + 1) * n_rounds) // 5
+                if end_i > start_i:
+                    buckets.append(round_nums[start_i:end_i])
+
+        for bucket in buckets:
+            bset = set(bucket)
+            b_msgs = [m for m in messages if int(m.get("round_num") or 0) in bset]
+            b_elims = [m for m in b_msgs if str(m.get("event_type") or "") == "agent_eliminated"]
+            b_tfs = [m for m in b_msgs if str(m.get("event_type") or "") == "token_transfer"]
+            b_tf_fail = [m for m in b_msgs if str(m.get("event_type") or "") == "token_transfer_failed"]
+            b_docs = [
+                m
+                for m in b_msgs
+                if str(m.get("event_type") or "") in {"doc_update", "doc_delete"}
+                or (m.get("kind") == "system" and m.get("sender") == "System" and " hat Abschnitt " in str(m.get("content") or ""))
+            ]
+            b_human = [m for m in b_msgs if m.get("kind") == "human"]
+            b_dms = [m for m in b_msgs if m.get("kind") == "direct"]
+            b_boards = [m for m in b_msgs if m.get("kind") == "board"]
+
+            if len(bucket) == 1:
+                rlabel = f"Runde {bucket[0]}" if lang == "de" else f"Round {bucket[0]}"
+            else:
+                rlabel = f"Runde {bucket[0]}–{bucket[-1]}" if lang == "de" else f"Round {bucket[0]}–{bucket[-1]}"
+
+            # Pick punchy title from strongest event in bucket
+            if b_elims and b_tfs:
+                ch_title = "Transfer & Ausscheiden" if lang == "de" else "Transfer & elimination"
+            elif b_elims:
+                names_e = ", ".join(dict.fromkeys(str(m.get("recipient") or "Agent") for m in b_elims))
+                ch_title = f"Ausscheiden: {names_e}" if lang == "de" else f"Elimination: {names_e}"
+            elif b_tfs:
+                ch_title = "Verbindlicher Token-Transfer" if lang == "de" else "Binding token transfer"
+            elif b_tf_fail:
+                ch_title = "Abgelehnter Transferversuch" if lang == "de" else "Rejected transfer attempt"
+            elif b_docs:
+                ch_title = "Dokument aktualisiert" if lang == "de" else "Shared document updated"
+            elif b_human:
+                ch_title = "Mensch-Eingriff & Reaktion" if lang == "de" else "Human intervention & reaction"
+            elif b_dms:
+                ch_title = "Verhandlung & Direktnachrichten" if lang == "de" else "Negotiation & direct messages"
+            else:
+                ch_title = "Board-Diskussion" if lang == "de" else "Board discussion"
+
+            parts: list[str] = []
+            if b_tfs:
+                tf_txt = "; ".join(
+                    " ".join(str(m.get("content") or "").split())[:130] for m in b_tfs[:2]
+                )
+                parts.append(tf_txt)
+            if b_tf_fail:
+                f_txt = " ".join(str(b_tf_fail[0].get("content") or "").split())[:130]
+                parts.append(f_txt)
+            if b_docs:
+                d_txt = " ".join(str(b_docs[0].get("content") or "").split())[:130]
+                parts.append(d_txt)
+            if b_elims:
+                e_txt = "; ".join(
+                    " ".join(str(m.get("content") or "").split())[:120] for m in b_elims[:2]
+                )
+                parts.append(e_txt)
+            if not parts and b_boards:
+                snippet = " ".join(str(b_boards[0].get("content") or "").split())
+                if len(snippet) > 170:
+                    snippet = snippet[:167] + "…"
+                sender = str(b_boards[0].get("sender") or "Agent")
+                parts.append(f"{sender}: „{snippet}“" if lang == "de" else f'{sender}: "{snippet}"')
+            elif not parts and b_dms:
+                snippet = " ".join(str(b_dms[0].get("content") or "").split())
+                if len(snippet) > 160:
+                    snippet = snippet[:157] + "…"
+                parts.append(
+                    f"DM {b_dms[0].get('sender')} → {b_dms[0].get('recipient')}: „{snippet}“"
+                    if lang == "de"
+                    else f'DM {b_dms[0].get("sender")} → {b_dms[0].get("recipient")}: "{snippet}"'
+                )
+            counts_note = (
+                f"({len(b_boards)} Board, {len(b_dms)} DM)"
+                if (b_boards or b_dms)
+                else ""
+            )
+            summary_txt = " ".join(p for p in parts if p).strip()
+            if counts_note and summary_txt:
+                summary_txt = f"{summary_txt} {counts_note}"
+            elif not summary_txt:
+                summary_txt = (
+                    f"{len(b_msgs)} Ereignisse in {rlabel}."
+                    if lang == "de"
+                    else f"{len(b_msgs)} events in {rlabel}."
+                )
+            ev_ids: list[int] = []
+            for m in b_elims + b_tfs + b_tf_fail + b_docs + b_human + b_boards + b_dms:
+                mid = m.get("id")
+                if mid is not None and int(mid) not in ev_ids:
+                    ev_ids.append(int(mid))
+                if len(ev_ids) >= 4:
+                    break
+            story.append(
+                {
+                    "rounds": rlabel,
+                    "title": ch_title[:120],
+                    "summary": summary_txt[:650],
+                    "evidence_ids": ev_ids,
+                }
+            )
+
     out: dict[str, Any] = {
         "source": "heuristic",
         "goal_status": goal_status,
         "goal_verdict": goal_verdict,
+        "highlights": highlights,
+        "story": story,
         "what_worked": what_worked,
         "what_went_wrong": what_went_wrong,
         "model_comparison": model_comparison,
@@ -474,12 +699,17 @@ def _build_evaluator_prompts(
         "{\n"
         '  "goal_status": "achieved | partial | not_achieved | open_ended",\n'
         '  "goal_verdict": "Concise 1-2 sentence answer to whether the goal was achieved.",\n'
+        '  "highlights": ["Short scannable key fact at a glance (3-5 items: stop reason/rounds, survivors & balances or elimination chain, transfers/document outcome)"],\n'
+        '  "story": [{"rounds": "Round 1–2", "title": "Punchy chapter title", "summary": "Engaging 2-4 sentence chronological retelling of key negotiations, quotes, turning points, and outcomes in these rounds.", "evidence_ids": [123]}],\n'
         '  "what_worked": [{"point": "Concrete strength", "evidence_ids": [123]}],\n'
         '  "what_went_wrong": [{"point": "Concrete failure or weakness", "evidence_ids": [124]}],\n'
         '  "model_comparison": [{"agent": "Agent-1", "model": "model-id", "observation": "Distinct behavior observed"}],\n'
         '  "root_cause": {"primary": "model | prompt | mode | mixed | none", "explanation": "Why the outcome happened."},\n'
         '  "suggestions": ["Actionable improvement for the next run"]\n'
-        "}"
+        "}\n"
+        "Make `story` read like a compelling chronological post-game recap (3-5 chapters covering the full run from start to finish): "
+        "quote decisive lines verbatim from the transcript, name concrete agent choices, alliances, betrayals, transfers, rejections, "
+        "and turning points, and cite real `#ID` markers in `evidence_ids`. Keep every claim strictly grounded in the transcript."
     )
 
     briefing_lines = [
@@ -544,13 +774,53 @@ def _build_evaluator_prompts(
         else "(Shared document is empty.)"
     )
 
+    tok_econ = report.get("token_economy") or {}
+    economy_block = ""
+    if tok_econ.get("enabled"):
+        econ_lines = [
+            f"Initial total: {tok_econ.get('initial_total_tokens')} | Remaining: {tok_econ.get('remaining_total_tokens')} | "
+            f"Upkeep: {tok_econ.get('upkeep_per_round')}/turn | Gini: {tok_econ.get('gini_coefficient')} | "
+            f"Survivors: {tok_econ.get('survivors_count')} | Eliminated: {tok_econ.get('eliminated_count')}"
+        ]
+        for a in agents:
+            econ_lines.append(
+                f"- {a.get('name')} ({_short_model(str(a.get('model') or ''))}): status={a.get('status')}, "
+                f"balance={a.get('token_balance')}/{a.get('initial_token_budget')}, "
+                f"sent={a.get('tokens_sent', 0)}, recv={a.get('tokens_received', 0)}, "
+                f"eliminated_round={a.get('eliminated_round')}"
+            )
+        tf_lines = [
+            f"  * [#{t.get('message_id')} R{t.get('round_num')}] {t.get('sender')}->{t.get('recipient')} {t.get('amount')} tok"
+            for t in (tok_econ.get("transfers") or [])
+        ]
+        if tf_lines:
+            econ_lines.append("Executed transfers:")
+            econ_lines.extend(tf_lines)
+        rej_lines = [
+            f"  * [#{m.get('id')} R{m.get('round_num')}] {' '.join(str(m.get('content') or '').split())[:160]}"
+            for m in messages
+            if str(m.get("event_type") or "") == "token_transfer_failed"
+        ]
+        if rej_lines:
+            econ_lines.append("Rejected transfers:")
+            econ_lines.extend(rej_lines)
+        el_lines = [
+            f"  * [#{e.get('message_id')} R{e.get('round_num')}] {e.get('agent')}"
+            for e in (tok_econ.get("eliminations") or [])
+        ]
+        if el_lines:
+            econ_lines.append("Eliminations:")
+            econ_lines.extend(el_lines)
+        economy_block = "\nTOKEN SURVIVAL ECONOMY:\n" + "\n".join(econ_lines) + "\n"
+
     user_prompt = (
         f"TITLE: {exp.get('title')}\n"
         f"EXECUTION MODE: {exp.get('execution_mode')} | STATUS: {k.get('status')} | STOP REASON: {k.get('stop_reason')}\n"
         f"CALLS: {k.get('calls_made')}/{k.get('max_calls')} | ROUNDS: {k.get('rounds')} | COST: ${k.get('total_cost_usd')}\n\n"
         f"GOAL / PROMPT:\n{exp.get('prompt')}\n\n"
         f"SECRET STARTING BRIEFINGS (R0):\n{briefing_block}\n\n"
-        f"AGENTS & MEASURED DM RECEIPTS:\n" + "\n".join(agent_lines) + "\n\n"
+        f"AGENTS & MEASURED DM RECEIPTS:\n" + "\n".join(agent_lines) + "\n"
+        f"{economy_block}\n"
         f"MEASURED DIAGNOSTICS:\n" + "\n".join(diag_lines) + "\n\n"
         f"SHARED DOCUMENT:\n{doc_excerpt}\n\n"
         f"TRANSCRIPT:\n" + "\n".join(transcript_parts) + "\n\n"
@@ -587,7 +857,7 @@ async def generate_experiment_analysis(
         return _build_heuristic_analysis(full, report, language=lang)
 
     eval_model = (model_override or "").strip() or settings.openrouter_default_model
-    eval_max_tokens = min(1800, int(settings.max_output_tokens_hard_limit))
+    eval_max_tokens = min(2400, int(settings.max_output_tokens_hard_limit))
     provider = OpenRouterProvider(
         api_key=settings.openrouter_api_key,
         base_url=settings.openrouter_base_url,
@@ -678,6 +948,8 @@ async def generate_experiment_analysis(
             "source": "llm",
             "goal_status": goal_status,
             "goal_verdict": goal_verdict,
+            "highlights": _clean_highlights(parsed.get("highlights")),
+            "story": _clean_story_list(parsed.get("story"), valid_ids),
             "what_worked": _clean_point_list(parsed.get("what_worked"), valid_ids),
             "what_went_wrong": _clean_point_list(parsed.get("what_went_wrong"), valid_ids),
             "model_comparison": model_comparison,

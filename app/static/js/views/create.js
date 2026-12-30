@@ -149,7 +149,7 @@ export function syncAgentTokenBudgetRows(forceBudgets = null) {
     return state.agentTokenBudgets[idx] || "";
   });
 
-  const defaultTok = ($("exp-initial-token-budget") && $("exp-initial-token-budget").value) || "1200";
+  const defaultTok = ($("exp-initial-token-budget") && $("exp-initial-token-budget").value) || "2400";
   wrap.innerHTML = state.agentTokenBudgets
     .map((val, idx) => {
       const color = AGENT_COLORS[idx % AGENT_COLORS.length];
@@ -380,10 +380,10 @@ export function applyPreset(presetId) {
     syncTokenBudgetUI();
   }
   if ($("exp-initial-token-budget")) {
-    $("exp-initial-token-budget").value = p.initial_token_budget ?? 1200;
+    $("exp-initial-token-budget").value = p.initial_token_budget ?? 2400;
   }
   if ($("exp-token-upkeep")) {
-    $("exp-token-upkeep").value = p.token_upkeep_per_round ?? 150;
+    $("exp-token-upkeep").value = p.token_upkeep_per_round ?? 350;
   }
   const presetBudgets = Array.isArray(p.initial_agent_token_budgets) ? p.initial_agent_token_budgets : [];
   syncAgentTokenBudgetRows(presetBudgets);
@@ -421,8 +421,8 @@ export function fillDefaultExperiment() {
     $("exp-token-budget-enabled").checked = false;
     syncTokenBudgetUI();
   }
-  if ($("exp-initial-token-budget")) $("exp-initial-token-budget").value = d.initial_token_budget ?? 1200;
-  if ($("exp-token-upkeep")) $("exp-token-upkeep").value = d.token_upkeep_per_round ?? 150;
+  if ($("exp-initial-token-budget")) $("exp-initial-token-budget").value = d.initial_token_budget ?? 2400;
+  if ($("exp-token-upkeep")) $("exp-token-upkeep").value = d.token_upkeep_per_round ?? 350;
   syncAgentTokenBudgetRows([]);
   const budgetsDetails = $("agent-budgets-details");
   if (budgetsDetails) budgetsDetails.open = false;
@@ -466,8 +466,8 @@ export function loadExperimentIntoForm(exp) {
     $("exp-token-budget-enabled").checked = Boolean(exp.token_budget_enabled);
     syncTokenBudgetUI();
   }
-  if ($("exp-initial-token-budget")) $("exp-initial-token-budget").value = exp.initial_token_budget ?? 1200;
-  if ($("exp-token-upkeep")) $("exp-token-upkeep").value = exp.token_upkeep_per_round ?? 150;
+  if ($("exp-initial-token-budget")) $("exp-initial-token-budget").value = exp.initial_token_budget ?? 2400;
+  if ($("exp-token-upkeep")) $("exp-token-upkeep").value = exp.token_upkeep_per_round ?? 350;
   syncAgentTokenBudgetRows([]);
   const budgetsDetails = $("agent-budgets-details");
   if (budgetsDetails) budgetsDetails.open = false;
@@ -696,7 +696,7 @@ export function bindCreateEvents({ onExperimentStarted }) {
     const agentModels = perAgentEnabled ? getSelectedAgentModels() : null;
     const agentCountNum = Number($("exp-agents").value);
     const tokenBudgetEnabled = Boolean($("exp-token-budget-enabled") && $("exp-token-budget-enabled").checked);
-    const defaultTokBudget = Number(($("exp-initial-token-budget") && $("exp-initial-token-budget").value) || 1200);
+    const defaultTokBudget = Number(($("exp-initial-token-budget") && $("exp-initial-token-budget").value) || 2400);
     const customBudgetsSlice = (state.agentTokenBudgets || []).slice(0, agentCountNum);
     const hasCustomBudgets = tokenBudgetEnabled && customBudgetsSlice.some((v) => String(v || "").trim() !== "");
     const payload = {
@@ -718,7 +718,7 @@ export function bindCreateEvents({ onExperimentStarted }) {
       neutral_prompt: Boolean($("exp-neutral-prompt") && $("exp-neutral-prompt").checked),
       token_budget_enabled: tokenBudgetEnabled,
       initial_token_budget: defaultTokBudget,
-      token_upkeep_per_round: Number(($("exp-token-upkeep") && $("exp-token-upkeep").value) ?? 150),
+      token_upkeep_per_round: Number(($("exp-token-upkeep") && $("exp-token-upkeep").value) ?? 350),
       initial_agent_token_budgets: hasCustomBudgets
         ? customBudgetsSlice.map((v) => (String(v || "").trim() !== "" ? Number(v) : defaultTokBudget))
         : null,

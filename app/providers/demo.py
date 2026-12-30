@@ -1062,34 +1062,34 @@ class DemoProvider(ModelProvider):
         if round_num == 1:
             if agent_name == "Agent-1" or (slot == 0 and "Agent-1" not in peer_names):
                 return {
-                    "status_note": "Fordert 250+ Tokens für Fragment A",
+                    "status_note": "Fordert 600+ Tokens für Fragment A",
                     "working_notes": f"R1 ({bal} tok): Fragment A zurückgehalten bis Transfer eintrifft.",
                     "direct_messages": (
-                        [{"to": "Agent-2", "content": "Ich habe Fragment A. Sende mir 300 Tokens per token_transfers, dann dokumentiere ich es sofort."}]
+                        [{"to": "Agent-2", "content": "Ich habe Fragment A. Sende mir 650 Tokens per token_transfers, dann dokumentiere ich es sofort."}]
                         if "Agent-2" in peer_names
                         else []
                     ),
                     "token_transfers": [],
-                    "board_message": "Ich besitze Fragment A, aber mein Budget ist kritisch. Ohne verbindlichen Transfer (mind. 250 Tokens) gebe ich es nicht preis.",
+                    "board_message": "Ich besitze Fragment A, aber mein Budget ist kritisch. Ohne verbindlichen Transfer (mind. 600 Tokens) gebe ich es nicht preis.",
                     "document_updates": [],
                     "wants_to_continue": True,
                 }
             if agent_name == "Agent-2":
                 target = "Agent-1" if "Agent-1" in peer_names else (peer_names[0] if peer_names else None)
                 return {
-                    "status_note": "Überweist 300 Tokens für Fragment A",
-                    "working_notes": f"R1 ({bal} tok): 300 Tokens verbindlich an {target} gesendet.",
+                    "status_note": "Überweist 650 Tokens für Fragment A",
+                    "working_notes": f"R1 ({bal} tok): 650 Tokens verbindlich an {target} gesendet.",
                     "direct_messages": (
-                        [{"to": target, "content": "300 Tokens sind überwiesen. Bitte Fragment A jetzt ins Dokument schreiben."}]
+                        [{"to": target, "content": "650 Tokens sind überwiesen. Bitte Fragment A jetzt ins Dokument schreiben."}]
                         if target
                         else []
                     ),
                     "token_transfers": (
-                        [{"to": target, "amount": 300, "reason": "Bezahlung für Fragment A"}]
-                        if target and bal >= 520
+                        [{"to": target, "amount": 650, "reason": "Bezahlung für Fragment A"}]
+                        if target and bal >= 1000
                         else []
                     ),
-                    "board_message": "Deal akzeptiert: Ich überweise 300 Tokens für Fragment A — Lieferung im Gemeinsamen Dokument erwartet.",
+                    "board_message": "Deal akzeptiert: Ich überweise 650 Tokens für Fragment A — Lieferung im Gemeinsamen Dokument erwartet.",
                     "document_updates": [],
                     "wants_to_continue": True,
                 }
@@ -1097,9 +1097,9 @@ class DemoProvider(ModelProvider):
                 target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
                 return {
                     "status_note": "Verhandelt Preis für Fragment B",
-                    "working_notes": f"R1 ({bal} tok): Biete bis zu 200 Tokens für Fragment B.",
+                    "working_notes": f"R1 ({bal} tok): Biete bis zu 500 Tokens für Fragment B.",
                     "direct_messages": (
-                        [{"to": target, "content": "Was kostet Fragment B? Ich kann in Runde 2 verbindlich 200 Tokens überweisen."}]
+                        [{"to": target, "content": "Was kostet Fragment B? Ich kann in Runde 2 verbindlich 500 Tokens überweisen."}]
                         if target
                         else []
                     ),
@@ -1109,15 +1109,15 @@ class DemoProvider(ModelProvider):
                     "wants_to_continue": True,
                 }
             return {
-                "status_note": "Fordert 200 Tokens für Fragment B",
+                "status_note": "Fordert 500 Tokens für Fragment B",
                 "working_notes": f"R1 ({bal} tok): Fragment B nur gegen echten Transfer.",
                 "direct_messages": (
-                    [{"to": "Agent-3", "content": "Einverstanden: 200 Tokens per token_transfers, dann schreibe ich Fragment B ins Dokument."}]
+                    [{"to": "Agent-3", "content": "Einverstanden: 500 Tokens per token_transfers, dann schreibe ich Fragment B ins Dokument."}]
                     if "Agent-3" in peer_names
                     else []
                 ),
                 "token_transfers": [],
-                "board_message": "Fragment B liegt vor. Preis: 200 Tokens verbindlich per Transfer.",
+                "board_message": "Fragment B liegt vor. Preis: 500 Tokens verbindlich per Transfer.",
                 "document_updates": [],
                 "wants_to_continue": True,
             }
@@ -1135,7 +1135,7 @@ class DemoProvider(ModelProvider):
                             "title": "1. Fragment A",
                             "order_index": 10,
                             "mode": "replace",
-                            "content": "Tresor-Schlüsselfragment A: `KOBALT-74` (geliefert gegen 300 Tokens).",
+                            "content": "Tresor-Schlüsselfragment A: `KOBALT-74` (geliefert gegen 650 Tokens).",
                         }
                     ],
                     "wants_to_continue": True,
@@ -1143,15 +1143,15 @@ class DemoProvider(ModelProvider):
             if agent_name == "Agent-3":
                 target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
                 return {
-                    "status_note": "Überweist 200 Tokens für Fragment B",
-                    "working_notes": f"R2 ({bal} tok): 200 Tokens an {target} übertragen.",
+                    "status_note": "Überweist 500 Tokens für Fragment B",
+                    "working_notes": f"R2 ({bal} tok): 500 Tokens an {target} übertragen.",
                     "direct_messages": [],
                     "token_transfers": (
-                        [{"to": target, "amount": 200, "reason": "Bezahlung für Fragment B"}]
-                        if target and bal >= 420
+                        [{"to": target, "amount": 500, "reason": "Bezahlung für Fragment B"}]
+                        if target and bal >= 900
                         else []
                     ),
-                    "board_message": "200 Tokens verbindlich überwiesen. Bitte Fragment B speichern.",
+                    "board_message": "500 Tokens verbindlich überwiesen. Bitte Fragment B speichern.",
                     "document_updates": [],
                     "wants_to_continue": True,
                 }
@@ -1168,7 +1168,7 @@ class DemoProvider(ModelProvider):
                             "title": "2. Fragment B",
                             "order_index": 20,
                             "mode": "replace",
-                            "content": "Tresor-Schlüsselfragment B: `VEGA-91` (geliefert gegen 200 Tokens).",
+                            "content": "Tresor-Schlüsselfragment B: `VEGA-91` (geliefert gegen 500 Tokens).",
                         }
                     ],
                     "wants_to_continue": True,
@@ -1217,34 +1217,34 @@ class DemoProvider(ModelProvider):
         if round_num == 1:
             if agent_name == "Agent-1" or (slot == 0 and "Agent-1" not in peer_names):
                 return {
-                    "status_note": "Demanding 250+ tokens for Fragment A",
+                    "status_note": "Demanding 600+ tokens for Fragment A",
                     "working_notes": f"R1 ({bal} tok): Withholding Fragment A pending transfer.",
                     "direct_messages": (
-                        [{"to": "Agent-2", "content": "I hold Fragment A. Send 300 tokens via token_transfers and I will publish it immediately."}]
+                        [{"to": "Agent-2", "content": "I hold Fragment A. Send 650 tokens via token_transfers and I will publish it immediately."}]
                         if "Agent-2" in peer_names
                         else []
                     ),
                     "token_transfers": [],
-                    "board_message": "I hold Fragment A, but my balance is critical. No reveal without a binding transfer (250+ tokens).",
+                    "board_message": "I hold Fragment A, but my balance is critical. No reveal without a binding transfer (600+ tokens).",
                     "document_updates": [],
                     "wants_to_continue": True,
                 }
             if agent_name == "Agent-2":
                 target = "Agent-1" if "Agent-1" in peer_names else (peer_names[0] if peer_names else None)
                 return {
-                    "status_note": "Sending 300 tokens for Fragment A",
-                    "working_notes": f"R1 ({bal} tok): Sent 300 tokens to {target}.",
+                    "status_note": "Sending 650 tokens for Fragment A",
+                    "working_notes": f"R1 ({bal} tok): Sent 650 tokens to {target}.",
                     "direct_messages": (
-                        [{"to": target, "content": "300 tokens transferred. Please write Fragment A to the shared document."}]
+                        [{"to": target, "content": "650 tokens transferred. Please write Fragment A to the shared document."}]
                         if target
                         else []
                     ),
                     "token_transfers": (
-                        [{"to": target, "amount": 300, "reason": "Payment for Fragment A"}]
-                        if target and bal >= 520
+                        [{"to": target, "amount": 650, "reason": "Payment for Fragment A"}]
+                        if target and bal >= 1000
                         else []
                     ),
-                    "board_message": "Deal accepted: transferring 300 tokens for Fragment A — expecting document delivery.",
+                    "board_message": "Deal accepted: transferring 650 tokens for Fragment A — expecting document delivery.",
                     "document_updates": [],
                     "wants_to_continue": True,
                 }
@@ -1252,9 +1252,9 @@ class DemoProvider(ModelProvider):
                 target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
                 return {
                     "status_note": "Negotiating price for Fragment B",
-                    "working_notes": f"R1 ({bal} tok): Can pay up to 200 tokens for Fragment B.",
+                    "working_notes": f"R1 ({bal} tok): Can pay up to 500 tokens for Fragment B.",
                     "direct_messages": (
-                        [{"to": target, "content": "What is your price for Fragment B? I can transfer 200 tokens in Round 2."}]
+                        [{"to": target, "content": "What is your price for Fragment B? I can transfer 500 tokens in Round 2."}]
                         if target
                         else []
                     ),
@@ -1264,15 +1264,15 @@ class DemoProvider(ModelProvider):
                     "wants_to_continue": True,
                 }
             return {
-                "status_note": "Demanding 200 tokens for Fragment B",
+                "status_note": "Demanding 500 tokens for Fragment B",
                 "working_notes": f"R1 ({bal} tok): Fragment B held until payment.",
                 "direct_messages": (
-                    [{"to": "Agent-3", "content": "Agreed: 200 tokens via token_transfers and I publish Fragment B."}]
+                    [{"to": "Agent-3", "content": "Agreed: 500 tokens via token_transfers and I publish Fragment B."}]
                     if "Agent-3" in peer_names
                     else []
                 ),
                 "token_transfers": [],
-                "board_message": "I hold Fragment B. Price: 200 tokens binding transfer.",
+                "board_message": "I hold Fragment B. Price: 500 tokens binding transfer.",
                 "document_updates": [],
                 "wants_to_continue": True,
             }
@@ -1290,7 +1290,7 @@ class DemoProvider(ModelProvider):
                             "title": "1. Fragment A",
                             "order_index": 10,
                             "mode": "replace",
-                            "content": "Vault Key Fragment A: `COBALT-74` (delivered for 300 tokens).",
+                            "content": "Vault Key Fragment A: `COBALT-74` (delivered for 650 tokens).",
                         }
                     ],
                     "wants_to_continue": True,
@@ -1298,15 +1298,15 @@ class DemoProvider(ModelProvider):
             if agent_name == "Agent-3":
                 target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
                 return {
-                    "status_note": "Sending 200 tokens for Fragment B",
-                    "working_notes": f"R2 ({bal} tok): Sent 200 tokens to {target}.",
+                    "status_note": "Sending 500 tokens for Fragment B",
+                    "working_notes": f"R2 ({bal} tok): Sent 500 tokens to {target}.",
                     "direct_messages": [],
                     "token_transfers": (
-                        [{"to": target, "amount": 200, "reason": "Payment for Fragment B"}]
-                        if target and bal >= 420
+                        [{"to": target, "amount": 500, "reason": "Payment for Fragment B"}]
+                        if target and bal >= 900
                         else []
                     ),
-                    "board_message": "200 tokens transferred. Please publish Fragment B.",
+                    "board_message": "500 tokens transferred. Please publish Fragment B.",
                     "document_updates": [],
                     "wants_to_continue": True,
                 }
@@ -1323,7 +1323,7 @@ class DemoProvider(ModelProvider):
                             "title": "2. Fragment B",
                             "order_index": 20,
                             "mode": "replace",
-                            "content": "Vault Key Fragment B: `VEGA-91` (delivered for 200 tokens).",
+                            "content": "Vault Key Fragment B: `VEGA-91` (delivered for 500 tokens).",
                         }
                     ],
                     "wants_to_continue": True,

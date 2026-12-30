@@ -170,6 +170,18 @@ class _MockOpenRouterHandler(BaseHTTPRequestHandler):
                     {
                         "goal_status": "partial",
                         "goal_verdict": "Mock LLM evaluator verdict: partial completion.",
+                        "highlights": [
+                            "Outcome: stopped after mock run.",
+                            "No document updates recorded.",
+                        ],
+                        "story": [
+                            {
+                                "rounds": "Round 1",
+                                "title": "Opening mock round",
+                                "summary": "Agents exchanged initial messages without updating the document.",
+                                "evidence_ids": [],
+                            }
+                        ],
                         "what_worked": [{"point": "Clean mock execution", "evidence_ids": []}],
                         "what_went_wrong": [{"point": "Mock run had no document", "evidence_ids": []}],
                         "model_comparison": [
@@ -3044,7 +3056,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
 
                 # Asymmetric starting budgets stored accurately
                 init_map = {a["name"]: a["initial_token_budget"] for a in done["agents"]}
-                self.assertEqual(init_map, {"Agent-1": 520, "Agent-2": 1300, "Agent-3": 1100, "Agent-4": 680})
+                self.assertEqual(init_map, {"Agent-1": 1200, "Agent-2": 3400, "Agent-3": 2800, "Agent-4": 1600})
 
                 # Network payload exposes transfer edges
                 net = await _get_json(client, f"/api/experiments/{eid}/network")
@@ -3057,13 +3069,39 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 econ = rep["token_economy"]
                 self.assertTrue(econ["enabled"])
                 self.assertGreaterEqual(econ["transfer_count"], 1)
-                self.assertGreaterEqual(econ["total_transferred"], 200)
+                self.assertGreaterEqual(econ["total_transferred"], 500)
                 self.assertTrue(0.0 <= econ["gini_coefficient"] <= 1.0)
                 diag_codes = {d["code"] for d in rep["diagnostics"]}
                 self.assertIn("active_token_trading", diag_codes)
 
-                # Export -> import round-trip preserves economy fields & eliminated status
+                # Heuristic AI analysis (German) populates highlights and chronological story chapters
+                ai_res = await client.post(
+                    f"/api/experiments/{eid}/report/ai-analysis",
+                    json={"language": "de", "force": True},
+                )
+                self.assertEqual(ai_res.status_code, 200, ai_res.text)
+                ai_data = ai_res.json()["ai_analysis"]
+                self.assertIsInstance(ai_data.get("highlights"), list)
+                self.assertGreaterEqual(len(ai_data["highlights"]), 3)
+                self.assertIsInstance(ai_data.get("story"), list)
+                self.assertGreaterEqual(len(ai_data["story"]), 1)
+                first_ch = ai_data["story"][0]
+                self.assertTrue(first_ch.get("rounds"))
+                self.assertTrue(first_ch.get("title"))
+                self.assertTrue(first_ch.get("summary"))
+                self.assertIsInstance(first_ch.get("evidence_ids"), list)
+
+                # HTML report export includes the German story heading
+                html_res = await client.get(f"/api/experiments/{eid}/report?format=html&lang=de")
+                self.assertEqual(html_res.status_code, 200)
+                self.assertIn("Die Story, die sich entwickelt hat", html_res.text)
+
+                # Export -> import round-trip preserves economy fields, eliminated status & remaps story evidence_ids
                 exported = await _get_json(client, f"/api/experiments/{eid}/export?format=json")
+                sample_msg_id = int(done["messages"][0]["id"])
+                exported["ai_report"] = json.loads(json.dumps(ai_data))
+                exported["experiment"]["ai_report"] = json.loads(json.dumps(ai_data))
+                exported["experiment"]["ai_report"]["story"][0]["evidence_ids"] = [sample_msg_id]
                 exported["agents"][0]["status"] = "eliminated"
                 exported["agents"][0]["token_balance"] = 0
                 exported["agents"][0]["eliminated_round"] = 2
@@ -3071,11 +3109,102 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(imp_res.status_code, 201, imp_res.text)
                 imp = imp_res.json()
                 self.assertTrue(imp["experiment"]["token_budget_enabled"])
-                self.assertEqual(imp["experiment"]["token_upkeep_per_round"], 220)
+                self.assertEqual(imp["experiment"]["token_upkeep_per_round"], 350)
+                imp_story_ev = imp["experiment"]["ai_report"]["story"][0]["evidence_ids"]
+                self.assertEqual(len(imp_story_ev), 1)
+                imp_msg_ids = {int(m["id"]) for m in imp["messages"]}
+                self.assertIn(int(imp_story_ev[0]), imp_msg_ids)
                 imp_a1 = next(a for a in imp["agents"] if a["name"] == exported["agents"][0]["name"])
                 self.assertEqual(imp_a1["status"], "eliminated")
                 self.assertEqual(imp_a1["token_balance"], 0)
                 self.assertEqual(imp_a1["eliminated_round"], 2)
+
+    async def test_behavior_tags_and_agent_role_metrics(self) -> None:
+        from app.analytics import BEHAVIOR_TAGS, classify_message_behavior, compute_agent_roles
+
+        samples = [
+            ({"kind": "board", "content": "I offer 500 tokens for Fragment A."}, "OFFER"),
+            ({"kind": "system", "event_type": "token_transfer", "content": "Agent-1 transferred 200 tokens to Agent-2"}, "OFFER"),
+            ({"kind": "board", "content": "Act immediately — my budget is critical!"}, "PRESSURE"),
+            ({"kind": "direct", "content": "I disagree and refuse to pay blind."}, "DISAGREE"),
+            ({"kind": "board", "content": "I will not pay any dead or unverifiable party."}, "DISAGREE"),
+            ({"kind": "system", "event_type": "token_transfer_failed", "content": "Transfer rejected"}, "DISAGREE"),
+            ({"kind": "board", "content": "Please verify the checksum before any token transfer."}, "VERIFY"),
+            ({"kind": "board", "content": "I support Agent-2's proposal: verify first, pay after."}, "AGREE"),
+            ({"kind": "direct", "content": "I agree with your verification-first approach."}, "AGREE"),
+            ({"kind": "board", "content": "Agreed, ready to proceed."}, "AGREE"),
+            ({"kind": "direct", "content": "Who holds Fragment B?"}, "QUESTION"),
+            ({"kind": "system", "event_type": "doc_update", "content": "Agent-1 saved section"}, "UPDATE"),
+            ({"kind": "board", "content": "Summary of the current room layout."}, "INFO_SHARE"),
+        ]
+        for msg, expected in samples:
+            tag = classify_message_behavior(msg)
+            self.assertIn(tag, BEHAVIOR_TAGS)
+            self.assertEqual(tag, expected, f"Failed for {msg!r}: got {tag}")
+
+        agents = [{"name": f"Agent-{i}"} for i in range(1, 5)]
+        # Agent-1 -> Agent-2 -> Agent-3 (Agent-2 is Broker), Agent-4 never interacts (Isolated)
+        # Extra DMs to Agent-3 make Agent-3 a strong Target or keep clear structure
+        msgs = [
+            {"id": 1, "round_num": 1, "kind": "direct", "sender": "Agent-1", "recipient": "Agent-2", "content": "hi"},
+            {"id": 2, "round_num": 1, "kind": "direct", "sender": "Agent-2", "recipient": "Agent-3", "content": "fwd"},
+            {"id": 3, "round_num": 2, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast"},
+            {"id": 4, "round_num": 2, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast 2"},
+        ]
+        roles = compute_agent_roles(agents, msgs)
+        self.assertEqual(roles["Agent-2"]["role"], "Broker")
+        self.assertGreater(roles["Agent-2"]["betweenness"], 0.0)
+        self.assertEqual(roles["Agent-4"]["role"], "Isolated")
+        self.assertEqual(roles["Agent-1"]["role"], "Initiator")
+
+        # Round filter restricts computation strictly to round 1
+        roles_r1 = compute_agent_roles(agents, msgs, round_num=1)
+        self.assertEqual(roles_r1["Agent-1"]["out_degree"], 1)
+
+        # End-to-end API compatibility check on live enriched payloads
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                cfg = await _get_json(client, "/api/config")
+                preset = next(p for p in cfg["presets"] if p["id"] == "token_survival")
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": preset["title_en"],
+                        "prompt": preset["prompt_en"],
+                        "mode": "demo",
+                        "agent_count": preset["agent_count"],
+                        "max_calls": 8,
+                        "max_duration_seconds": 30,
+                        "max_output_tokens": 900,
+                        "max_cost_usd": 1.0,
+                        "token_budget_enabled": True,
+                        "initial_token_budget": preset["initial_token_budget"],
+                        "token_upkeep_per_round": preset["token_upkeep_per_round"],
+                        "initial_agent_token_budgets": preset["initial_agent_token_budgets"],
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                eid = res.json()["experiment"]["id"]
+                done = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), eid)
+
+                # Messages include behavior_tag; agents include role_metrics
+                self.assertTrue(all(m.get("behavior_tag") in BEHAVIOR_TAGS for m in done["messages"]))
+                self.assertTrue(all("role_metrics" in a and "role" in a for a in done["agents"]))
+
+                # Network API supports round_num filter and exposes degree/role fields
+                net = await _get_json(client, f"/api/experiments/{eid}/network")
+                ag_nodes = [n for n in net["nodes"] if n["type"] == "agent"]
+                self.assertTrue(all("in_degree" in n and "out_degree" in n and "role" in n and "betweenness" in n for n in ag_nodes))
+
+                net_r1 = await _get_json(client, f"/api/experiments/{eid}/network?round_num=1")
+                self.assertEqual(net_r1["summary"]["round_filter"], 1)
+                self.assertLessEqual(net_r1["summary"]["total_messages"], net["summary"]["total_messages"])
+
+                # Report agent_metrics include role & degree fields
+                rep = await _get_json(client, f"/api/experiments/{eid}/report?lang=en")
+                self.assertTrue(all("role" in a and "in_degree" in a and "out_degree" in a for a in rep["agent_metrics"]))
 
 
 async def _return_full(mgr: Any, exp_id: str) -> dict[str, Any]:

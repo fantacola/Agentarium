@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.analytics import build_experiment_report, render_experiment_report_html
+from app.analytics import build_experiment_report, compute_agent_roles, render_experiment_report_html
 from app.config import Settings, get_settings
 from app.db import Database
 from app.models import (
@@ -198,7 +198,11 @@ def _render_shared_document_html(full: dict[str, Any]) -> str:
     )
 
 
-def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None) -> dict[str, Any]:
+def _build_network_payload(
+    full: dict[str, Any],
+    max_round: Optional[int] = None,
+    round_num: Optional[int] = None,
+) -> dict[str, Any]:
     """Build measured communication graph (edges & counts strictly from observed events)."""
     exp = full["experiment"]
     agents = full.get("agents") or []
@@ -208,7 +212,9 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
     max_round_available = max(
         [int(exp.get("current_round") or 0)] + [int(m.get("round_num") or 0) for m in all_messages]
     )
-    if max_round is not None:
+    if round_num is not None:
+        messages = [m for m in all_messages if int(m.get("round_num") or 0) == int(round_num)]
+    elif max_round is not None:
         messages = [m for m in all_messages if int(m.get("round_num") or 0) <= int(max_round)]
     else:
         messages = list(all_messages)
@@ -295,9 +301,11 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
                 stats[author]["doc_updates"] += 1
                 add_edge(author, "document", "document", mid, rnum)
 
+    roles = compute_agent_roles(agents, messages)
     nodes: list[dict[str, Any]] = []
     for a in agents:
         st = stats[a["name"]]
+        r_info = roles.get(a["name"]) or {}
         nodes.append(
             {
                 "id": a["name"],
@@ -312,6 +320,12 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
                 "tokens_sent": int(a.get("tokens_sent") or 0),
                 "tokens_received": int(a.get("tokens_received") or 0),
                 "eliminated_round": a.get("eliminated_round"),
+                "role": r_info.get("role"),
+                "in_degree": r_info.get("in_degree", 0),
+                "out_degree": r_info.get("out_degree", 0),
+                "send_receive_ratio": r_info.get("send_receive_ratio", 0.0),
+                "betweenness": r_info.get("betweenness", 0.0),
+                "centrality": r_info.get("centrality", 0.0),
                 **st,
             }
         )
@@ -338,6 +352,7 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
             "dm_ratio": dm_ratio,
             "max_round_available": max_round_available,
             "max_round_filter": max_round,
+            "round_filter": round_num,
             "note": "Measured communication links (no AI interpretation)",
         },
     }
@@ -383,7 +398,7 @@ def _render_markdown_export(full: dict[str, Any]) -> str:
                 "",
                 "## Token Survival Economy",
                 "",
-                f"- **Default Starting Budget:** {int(exp.get('initial_token_budget') or 1200)} tokens",
+                f"- **Default Starting Budget:** {int(exp.get('initial_token_budget') or 2400)} tokens",
                 f"- **Upkeep / Turn:** {int(exp.get('token_upkeep_per_round') or 0)} tokens",
                 "",
                 "| Agent | Status | Initial | Balance | Sent | Received | Eliminated Round |",
@@ -904,11 +919,12 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def get_experiment_network(
         exp_id: str,
         max_round: Optional[int] = Query(default=None, ge=0),
+        round_num: Optional[int] = Query(default=None, ge=0),
     ) -> dict[str, Any]:
         full = manager.enrich_full(db.get_experiment_full(exp_id))
         if not full:
             raise HTTPException(status_code=404, detail="Experiment not found.")
-        return _build_network_payload(full, max_round=max_round)
+        return _build_network_payload(full, max_round=max_round, round_num=round_num)
 
     @app.get("/api/experiments/{exp_id}/report")
     async def get_experiment_report(

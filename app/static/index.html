@@ -237,11 +237,11 @@
                 <div class="grid-2">
                   <div class="field">
                     <label class="field-label" for="exp-initial-token-budget" data-i18n="cr.initialTokens">Start tokens / agent</label>
-                    <input id="exp-initial-token-budget" class="input mono" type="number" min="200" max="50000" step="50" value="1200" />
+                    <input id="exp-initial-token-budget" class="input mono" type="number" min="200" max="50000" step="50" value="2400" />
                   </div>
                   <div class="field">
                     <label class="field-label" for="exp-token-upkeep" data-i18n="cr.tokenUpkeep">Min upkeep / turn</label>
-                    <input id="exp-token-upkeep" class="input mono" type="number" min="0" max="10000" step="25" value="150" />
+                    <input id="exp-token-upkeep" class="input mono" type="number" min="0" max="10000" step="25" value="350" />
                   </div>
                 </div>
                 <details id="agent-budgets-details" class="briefings-details mt-2">
@@ -360,25 +360,38 @@
           </div>
         </aside>
 
-        <div class="live-center mode-feed" id="live-center">
-          <div class="network-pane" id="network-pane" aria-label="Communication network">
+        <div class="live-center mode-split-network" id="live-center">
+          <div class="network-pane" id="network-pane" aria-label="Sequence timeline and communication network">
             <div class="network-toolbar">
-              <div class="segmented segmented-sm" role="tablist" aria-label="Network lens">
-                <button class="seg-btn active" data-network-lens="all" type="button" data-i18n="net.all">All</button>
-                <button class="seg-btn" data-network-lens="direct" type="button" data-i18n="net.direct">Private only</button>
-                <button class="seg-btn" data-network-lens="work" type="button" data-i18n="net.work">Work &amp; Doc</button>
+              <div class="visual-toolbar-left">
+                <div class="segmented segmented-sm" role="tablist" aria-label="Visualization mode">
+                  <button class="seg-btn active" data-visual-tab="timeline" type="button" data-i18n="vis.timeline">Timeline</button>
+                  <button class="seg-btn" data-visual-tab="network" type="button" data-i18n="vis.network">Network</button>
+                </div>
+                <div id="network-lens-group" class="segmented segmented-sm hidden" role="tablist" aria-label="Network lens">
+                  <button class="seg-btn active" data-network-lens="all" type="button" data-i18n="net.all">All</button>
+                  <button class="seg-btn" data-network-lens="direct" type="button" data-i18n="net.direct">Private only</button>
+                  <button class="seg-btn" data-network-lens="work" type="button" data-i18n="net.work">Work &amp; Doc</button>
+                </div>
               </div>
               <div class="network-toolbar-right">
-                <select id="network-round-filter" class="input input-xs" aria-label="Round limit">
+                <label id="network-min-edges-wrap" class="net-min-edges hidden" data-i18n-title="net.minEdgesTitle" title="Minimum messages per edge">
+                  <span data-i18n="net.minEdges">Min edges:</span>
+                  <input id="network-min-edges" type="range" min="1" max="5" step="1" value="1" />
+                  <span id="network-min-edges-val" class="mono">1</span>
+                </label>
+                <select id="network-round-filter" class="input input-xs" aria-label="Round filter">
                   <option value="">All rounds</option>
                 </select>
-                <button id="btn-network-replay" class="btn btn-secondary btn-sm" type="button">
+                <button id="btn-network-replay" class="btn btn-secondary btn-sm hidden" type="button">
                   <span data-icon="zap" data-icon-size="13"></span><span data-i18n="net.pulses">Pulses</span>
                 </button>
               </div>
             </div>
-            <div id="network-canvas-wrap" class="network-canvas-wrap"></div>
-            <div class="network-legend">
+            <div id="timeline-canvas-wrap" class="timeline-canvas-wrap"></div>
+            <div id="network-canvas-wrap" class="network-canvas-wrap hidden"></div>
+            <div id="timeline-legend" class="network-legend"></div>
+            <div id="network-legend" class="network-legend hidden">
               <div class="legend-items">
                 <span class="legend-item"><span class="legend-line solid"></span><span data-i18n="net.legendBoard">Board</span></span>
                 <span class="legend-item"><span class="legend-line dashed"></span><span data-i18n="net.legendDirect">Private</span></span>
@@ -461,14 +474,14 @@
       </div>
 
       <div class="live-subbar" role="tablist" aria-label="Live Lab view">
-        <button class="subbar-btn active" data-live-subview="feed" type="button">
+        <button class="subbar-btn" data-live-subview="feed" type="button">
           <span data-icon="messageSquare" data-icon-size="13"></span><span data-i18n="lv.subFeed">Communication</span>
         </button>
         <button class="subbar-btn" data-live-subview="network" type="button">
-          <span data-icon="network" data-icon-size="13"></span><span data-i18n="lv.subNetwork">Network</span>
+          <span data-icon="network" data-icon-size="13"></span><span data-i18n="lv.subVisual">Timeline / Network</span>
         </button>
-        <button class="subbar-btn" data-live-subview="split-network" type="button">
-          <span data-icon="columns" data-icon-size="13"></span><span data-i18n="lv.subSplit">Split (Network + Feed)</span>
+        <button class="subbar-btn active" data-live-subview="split-network" type="button">
+          <span data-icon="columns" data-icon-size="13"></span><span data-i18n="lv.subSplit">Split (Visual + Feed)</span>
         </button>
         <span class="subbar-hint" data-i18n-html="lv.subHint">Shortcuts: <kbd>N</kbd> Network · <kbd>F</kbd> Focus · <kbd>Space</kbd> Pause</span>
       </div>

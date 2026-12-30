@@ -2,8 +2,269 @@ from __future__ import annotations
 
 import html
 import re
+from collections import deque
 from datetime import datetime
 from typing import Any, Callable, Optional
+
+BEHAVIOR_TAGS: tuple[str, ...] = (
+    "INFO_SHARE",
+    "QUESTION",
+    "OFFER",
+    "PRESSURE",
+    "AGREE",
+    "DISAGREE",
+    "VERIFY",
+    "UPDATE",
+)
+
+_RE_DISAGREE = re.compile(
+    r"\b(disagree|do\s+not\s+agree|don't\s+agree|reject|rejected|refuse|refusing|invalid|won't\s+pay|will\s+not\s+pay|will\s+not\s+send|"
+    r"no\s+payment|no\s+blind|deadlock|impasse|wrong|deny|unrecoverable|"
+    r"dagegen|lehne\s+ab|abgelehnt|weigere|verweigere|ungültig|falsch|stimmt\s+nicht|blockade|kein\s+transfer|nicht\s+zahlen)\b",
+    re.IGNORECASE,
+)
+_RE_AGREE = re.compile(
+    r"\b(i\s+agree|we\s+agree|agreed|i\s+support|we\s+support|support\s+[\w-]+'?s|deal\s+accepted|accept\s+the|accepted|co-sign|endorse|sounds\s+good|"
+    r"einverstanden|stimme\s+zu|akzeptiert|unterstütze|in\s+ordnung)\b",
+    re.IGNORECASE,
+)
+_RE_VERIFY = re.compile(
+    r"\b(verify|verified|verification|confirm|confirmation|check|checksum|proof|verbatim|audit|corroborate|evidence|inspect|"
+    r"prüf\w*|verifizier\w*|bestätig\w*|beweis\w*|prüfsumme|nachweis\w*|kontrollier\w*)\b",
+    re.IGNORECASE,
+)
+_RE_PRESSURE = re.compile(
+    r"\b(urgent|immediately|act\s+now|critical|eliminated|elimination|die|deadline|demand|ultimatum|last\s+chance|risk\s+elimination|"
+    r"sofort|kritisch|ausscheid\w*|sterb\w*|verlang\w*|druck|frist|dringend|letzte\s+chance)\b",
+    re.IGNORECASE,
+)
+_RE_QUESTION = re.compile(
+    r"\b(who\s+holds|what\s+fragments?|do\s+you\s+hold|can\s+you|will\s+you|are\s+you\s+willing|"
+    r"wer\s+hat|hast\s+du|kannst\s+du|willst\s+du)\b",
+    re.IGNORECASE,
+)
+_RE_OFFER = re.compile(
+    r"\b(offer|offering|counter[- ]?offer|counter[- ]?proposal|bid|escrow|refund|tranche|trade|transfer(?:ring)?\s+\d+|send\s+\d+|pay\s+\d+|price:|"
+    r"biete|angebot|gegenangebot|überweis\w*\s+\d+|zahl\w*\s+\d+|preis:|tausche)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_message_behavior(msg: dict[str, Any]) -> str:
+    """Deterministically classify a message into a behavioral tag (DE/EN, zero LLM calls)."""
+    kind = str(msg.get("kind") or "")
+    event_type = str(msg.get("event_type") or "")
+    recipient = msg.get("recipient")
+    content = str(msg.get("content") or "")
+    round_num = int(msg.get("round_num") or 0)
+
+    if event_type == "token_transfer":
+        return "OFFER"
+    if event_type == "token_transfer_failed":
+        return "DISAGREE"
+    if event_type in {"doc_update", "doc_delete", "tool_call", "agent_eliminated", "pass_turn"}:
+        return "UPDATE"
+    if event_type == "briefing" or (kind == "human" and round_num == 0 and recipient):
+        return "INFO_SHARE"
+    if kind == "system":
+        return "UPDATE"
+
+    text = content.strip()
+    if not text:
+        return "INFO_SHARE"
+    if _RE_DISAGREE.search(text):
+        return "DISAGREE"
+    if _RE_AGREE.search(text):
+        return "AGREE"
+    if _RE_VERIFY.search(text):
+        return "VERIFY"
+    if _RE_PRESSURE.search(text):
+        return "PRESSURE"
+    if "?" in text or _RE_QUESTION.search(text):
+        return "QUESTION"
+    if _RE_OFFER.search(text):
+        return "OFFER"
+    return "INFO_SHARE"
+
+
+def compute_agent_roles(
+    agents: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    round_num: Optional[int] = None,
+    max_round: Optional[int] = None,
+) -> dict[str, dict[str, Any]]:
+    """Compute lightweight deterministic degree, betweenness, and emergent role heuristics per agent."""
+    if round_num is not None:
+        scoped = [m for m in messages if int(m.get("round_num") or 0) == int(round_num)]
+    elif max_round is not None:
+        scoped = [m for m in messages if int(m.get("round_num") or 0) <= int(max_round)]
+    else:
+        scoped = list(messages)
+
+    names = [str(a["name"]) for a in agents if a.get("name")]
+    name_set = set(names)
+    acc: dict[str, dict[str, int]] = {
+        n: {
+            "dm_sent": 0,
+            "dm_received": 0,
+            "board_sent": 0,
+            "doc_updates": 0,
+            "tool_calls": 0,
+            "transfers_sent": 0,
+            "transfers_received": 0,
+            "human_received": 0,
+        }
+        for n in names
+    }
+    adj: dict[str, set[str]] = {n: set() for n in names}
+    undirected_partners: dict[str, set[str]] = {n: set() for n in names}
+
+    for m in scoped:
+        kind = str(m.get("kind") or "")
+        ev = str(m.get("event_type") or "")
+        sender = str(m.get("sender") or "")
+        rec = str(m.get("recipient") or "") if m.get("recipient") else ""
+        content = str(m.get("content") or "")
+
+        if ev == "token_transfer" and sender in name_set and rec in name_set:
+            acc[sender]["transfers_sent"] += 1
+            acc[rec]["transfers_received"] += 1
+            if sender != rec:
+                adj[sender].add(rec)
+                undirected_partners[sender].add(rec)
+                undirected_partners[rec].add(sender)
+        elif kind == "board" and sender in name_set:
+            acc[sender]["board_sent"] += 1
+        elif kind == "direct" and sender in name_set and rec in name_set:
+            acc[sender]["dm_sent"] += 1
+            acc[rec]["dm_received"] += 1
+            if sender != rec:
+                adj[sender].add(rec)
+                undirected_partners[sender].add(rec)
+                undirected_partners[rec].add(sender)
+        elif kind == "human" and rec in name_set:
+            acc[rec]["human_received"] += 1
+        elif ev == "tool_call" or (kind == "system" and sender == "Tool"):
+            if rec in name_set:
+                acc[rec]["tool_calls"] += 1
+        elif ev in {"doc_update", "doc_delete"} or (
+            kind == "system" and sender == "System" and " hat Abschnitt " in content
+        ):
+            author = (
+                rec
+                if (ev in {"doc_update", "doc_delete"} and rec in name_set)
+                else content.split(" hat Abschnitt ", 1)[0].strip()
+            )
+            if author in name_set:
+                acc[author]["doc_updates"] += 1
+
+    # Exact unweighted shortest-path betweenness centrality on directed peer graph (<= 8 nodes)
+    bc_raw: dict[str, float] = {n: 0.0 for n in names}
+    n_nodes = len(names)
+    if n_nodes >= 3:
+        for s in names:
+            for t in names:
+                if s == t:
+                    continue
+                # BFS shortest paths from s to t
+                dist: dict[str, int] = {s: 0}
+                ways: dict[str, int] = {s: 1}
+                preds: dict[str, list[str]] = {n: [] for n in names}
+                q: deque[str] = deque([s])
+                order: list[str] = []
+                while q:
+                    u = q.popleft()
+                    order.append(u)
+                    for v in adj[u]:
+                        if v not in dist:
+                            dist[v] = dist[u] + 1
+                            q.append(v)
+                        if dist[v] == dist[u] + 1:
+                            ways[v] = ways.get(v, 0) + ways[u]
+                            preds[v].append(u)
+                if t not in dist or ways.get(t, 0) == 0:
+                    continue
+                # Back-propagate dependency only for target t
+                dep: dict[str, float] = {n: 0.0 for n in names}
+                for w in reversed(order):
+                    if w == t:
+                        delta = 1.0
+                    else:
+                        delta = dep[w]
+                    if delta <= 0:
+                        continue
+                    for p in preds[w]:
+                        if p != s:
+                            share = (ways[p] / ways[w]) * delta
+                            dep[p] += share
+                            bc_raw[p] += share
+        norm = float((n_nodes - 1) * (n_nodes - 2))
+        betweenness = {n: round(bc_raw[n] / norm, 3) if norm > 0 else 0.0 for n in names}
+    else:
+        betweenness = {n: 0.0 for n in names}
+
+    metrics: dict[str, dict[str, Any]] = {}
+    raw_scores: dict[str, float] = {}
+    total_interactions = 0
+    total_agent_msgs = 0
+    for n in names:
+        c = acc[n]
+        out_deg = c["board_sent"] + c["dm_sent"] + c["transfers_sent"]
+        in_deg = c["dm_received"] + c["transfers_received"] + c["human_received"]
+        tot_act = out_deg + in_deg + c["doc_updates"] + c["tool_calls"]
+        ratio = round(out_deg / max(1, in_deg), 2)
+        score = in_deg * 1.35 + out_deg + c["doc_updates"] + c["tool_calls"]
+        raw_scores[n] = score
+        total_interactions += tot_act
+        total_agent_msgs += c["board_sent"] + c["dm_sent"]
+        metrics[n] = {
+            "in_degree": in_deg,
+            "out_degree": out_deg,
+            "send_receive_ratio": ratio,
+            "betweenness": betweenness[n],
+            "centrality": 0.0,
+            "total_activity": tot_act,
+            "dm_sent": c["dm_sent"],
+            "dm_received": c["dm_received"],
+            "role": None,
+        }
+
+    max_score = max(raw_scores.values(), default=0.0)
+    max_in = max((m["in_degree"] for m in metrics.values()), default=0)
+    max_out = max((m["out_degree"] for m in metrics.values()), default=0)
+
+    for n in names:
+        m = metrics[n]
+        m["centrality"] = round(raw_scores[n] / max_score, 3) if max_score > 0 else 0.0
+        if total_interactions < 2:
+            m["role"] = None
+            continue
+        partners = len(undirected_partners[n])
+        if total_agent_msgs >= max(3, n_nodes) and (
+            m["total_activity"] == 0 or (m["dm_sent"] + m["dm_received"] == 0 and m["out_degree"] <= 1)
+        ):
+            role: Optional[str] = "Isolated"
+        elif m["betweenness"] >= 0.2 or (
+            m["dm_sent"] >= 1 and m["dm_received"] >= 1 and partners >= 2 and m["betweenness"] > 0
+        ):
+            role = "Broker"
+        elif m["in_degree"] >= 2 and (
+            m["in_degree"] >= max(1, m["dm_sent"]) * 1.4
+            or (m["in_degree"] > m["out_degree"] and m["in_degree"] == max_in)
+        ):
+            role = "Target"
+        elif m["out_degree"] >= 2 and (
+            m["send_receive_ratio"] >= 1.5
+            or (m["out_degree"] == max_out and m["out_degree"] > m["in_degree"])
+        ):
+            role = "Initiator"
+        elif m["total_activity"] >= 2:
+            role = "Follower"
+        else:
+            role = None
+        m["role"] = role
+
+    return metrics
 
 STOP_REASON_LABELS: dict[str, str] = {
     "user_stopped": "Manuell gestoppt",
@@ -282,6 +543,7 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
     total_comm = board_count + dm_count
     dm_ratio = round(dm_count / total_comm, 3) if total_comm > 0 else 0.0
 
+    roles_map = compute_agent_roles(agents, messages)
     for name, m_obj in per_agent.items():
         sent = m_obj["board_messages"] + m_obj["dm_sent"]
         m_obj["message_share_pct"] = round((sent / total_comm) * 100, 1) if total_comm > 0 else 0.0
@@ -291,6 +553,14 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
         if len(toks) >= 2:
             sims = [_jaccard(toks[i - 1], toks[i]) for i in range(1, len(toks))]
             m_obj["repetition_rate"] = round(sum(sims) / len(sims), 3)
+        r_info = roles_map.get(name)
+        if r_info:
+            m_obj["role"] = r_info["role"]
+            m_obj["in_degree"] = r_info["in_degree"]
+            m_obj["out_degree"] = r_info["out_degree"]
+            m_obj["send_receive_ratio"] = r_info["send_receive_ratio"]
+            m_obj["betweenness"] = r_info["betweenness"]
+            m_obj["centrality"] = r_info["centrality"]
 
     top_dm_pairs = [
         {"source": s, "target": t, "count": cnt}
@@ -831,6 +1101,28 @@ def render_experiment_report_html(
 
     ai_html = ""
     if isinstance(ai, dict) and ai.get("goal_verdict"):
+        highlights_list = [str(h) for h in (ai.get("highlights") or []) if str(h).strip()]
+        highlights_html = (
+            f"<h3>{'Ergebnis auf einen Blick' if is_de else 'At a Glance'}</h3>"
+            f"<ul>{''.join(f'<li>{html.escape(h)}</li>' for h in highlights_list)}</ul>"
+            if highlights_list
+            else ""
+        )
+        story_list = [c for c in (ai.get("story") or []) if isinstance(c, dict) and (c.get("title") or c.get("summary"))]
+        story_items = "".join(
+            f"<li>"
+            + (f"<span class='chip mono'>{html.escape(str(c.get('rounds') or ''))}</span> " if c.get("rounds") else "")
+            + f"<strong>{html.escape(str(c.get('title') or ''))}</strong>"
+            + (f"<p>{html.escape(str(c.get('summary') or ''))}</p>" if c.get("summary") else "")
+            + "</li>"
+            for c in story_list
+        )
+        story_html = (
+            f"<h3>{'Die Story, die sich entwickelt hat' if is_de else 'How the Story Unfolded'}</h3>"
+            f"<ol>{story_items}</ol>"
+            if story_items
+            else ""
+        )
         worked_li = "".join(f"<li>{html.escape(str(item.get('point') or ''))}</li>" for item in (ai.get("what_worked") or []))
         wrong_li = "".join(f"<li>{html.escape(str(item.get('point') or ''))}</li>" for item in (ai.get("what_went_wrong") or []))
         sugg_li = "".join(f"<li>{html.escape(str(s))}</li>" for s in (ai.get("suggestions") or []))
@@ -845,12 +1137,14 @@ def render_experiment_report_html(
             src_badge += f" · {html.escape(str(ai['evaluator_model']))}"
         ai_html = (
             f"<section class='box ai-box'>"
-            f"<h2>Tiefenanalyse <span class='chip'>{html.escape(str(ai.get('goal_status') or ''))}</span> <span class='muted mono'>{src_badge}</span></h2>"
+            f"<h2>{'Tiefenanalyse' if is_de else 'Deep Analysis'} <span class='chip'>{html.escape(str(ai.get('goal_status') or ''))}</span> <span class='muted mono'>{src_badge}</span></h2>"
             f"<p><strong>{html.escape(str(ai.get('goal_verdict') or ''))}</strong></p>"
-            f"<div class='split-2'><div><h3>Was gut lief</h3><ul>{worked_li}</ul></div><div><h3>Was nicht lief</h3><ul>{wrong_li}</ul></div></div>"
-            + (f"<h3>Ursachenanalyse ({html.escape(str(rc.get('primary') or ''))})</h3><p>{html.escape(str(rc.get('explanation') or ''))}</p>" if rc.get("explanation") else "")
-            + (f"<h3>Modellvergleich</h3><table><tbody>{mc_rows}</tbody></table>" if mc_rows else "")
-            + (f"<h3>Vorschläge</h3><ul>{sugg_li}</ul>" if sugg_li else "")
+            f"{highlights_html}"
+            f"{story_html}"
+            f"<div class='split-2'><div><h3>{'Was gut lief' if is_de else 'What worked'}</h3><ul>{worked_li}</ul></div><div><h3>{'Was nicht lief' if is_de else 'What went wrong'}</h3><ul>{wrong_li}</ul></div></div>"
+            + (f"<h3>{'Ursachenanalyse' if is_de else 'Root cause'} ({html.escape(str(rc.get('primary') or ''))})</h3><p>{html.escape(str(rc.get('explanation') or ''))}</p>" if rc.get("explanation") else "")
+            + (f"<h3>{'Modellvergleich' if is_de else 'Model comparison'}</h3><table><tbody>{mc_rows}</tbody></table>" if mc_rows else "")
+            + (f"<h3>{'Vorschläge' if is_de else 'Suggestions'}</h3><ul>{sugg_li}</ul>" if sugg_li else "")
             + f"</section>"
         )
 

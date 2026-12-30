@@ -5,7 +5,7 @@ import json
 import time
 from typing import Any, Optional
 
-from app.analytics import build_experiment_report
+from app.analytics import build_experiment_report, classify_message_behavior, compute_agent_roles
 from app.config import Settings
 from app.db import Database, utc_now_iso
 from app.evaluator import generate_experiment_analysis
@@ -113,7 +113,22 @@ class ExperimentManager:
         if not full:
             return None
         out = dict(full)
-        out["experiment"] = self.enrich_experiment(full["experiment"], agents=full.get("agents"))
+        agents_raw = full.get("agents") or []
+        messages_raw = full.get("messages") or []
+        roles = compute_agent_roles(agents_raw, messages_raw)
+        out["agents"] = [
+            {
+                **a,
+                "role": (roles.get(a["name"]) or {}).get("role"),
+                "role_metrics": roles.get(a["name"]),
+            }
+            for a in agents_raw
+        ]
+        out["messages"] = [
+            {**m, "behavior_tag": classify_message_behavior(m)}
+            for m in messages_raw
+        ]
+        out["experiment"] = self.enrich_experiment(full["experiment"], agents=out["agents"])
         return out
 
     def _build_provider(self, mode: str) -> ModelProvider:
@@ -158,8 +173,8 @@ class ExperimentManager:
         execution_mode: str = "sequential",
         neutral_prompt: bool = False,
         token_budget_enabled: bool = False,
-        initial_token_budget: int = 1200,
-        token_upkeep_per_round: int = 150,
+        initial_token_budget: int = 2400,
+        token_upkeep_per_round: int = 350,
         initial_agent_token_budgets: Optional[list[int]] = None,
     ) -> dict[str, Any]:
         async with self._lock:

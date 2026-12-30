@@ -27,8 +27,8 @@ class CreateExperimentRequest(BaseModel):
     sandbox_env: Literal["none", "escape_room", "krimi", "spiel_mathe", "web_research"] = "none"
     neutral_prompt: bool = False
     token_budget_enabled: bool = False
-    initial_token_budget: int = Field(default=1200, ge=200, le=50000)
-    token_upkeep_per_round: int = Field(default=150, ge=0, le=10000)
+    initial_token_budget: int = Field(default=2400, ge=200, le=50000)
+    token_upkeep_per_round: int = Field(default=350, ge=0, le=10000)
     initial_agent_token_budgets: Optional[list[int]] = None
 
 

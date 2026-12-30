@@ -131,6 +131,41 @@ export async function loadAndRenderReport() {
       ? `${t("rep.sourceLlm")} · ${shortModelName(ai.evaluator_model || "")} · ${formatCost(ai.cost_usd || 0)}`
       : `${t("rep.sourceHeuristic")} · $0.00`;
 
+    const highlightsList = (ai.highlights || []).map((h) => String(h || "").trim()).filter(Boolean);
+    const highlightsHtml = highlightsList.length
+      ? `
+        <div class="analysis-highlights mt-3">
+          <h3>${escapeHtml(t("rep.atAGlance"))}</h3>
+          <ul class="analysis-list">${highlightsList.map((h) => `<li>${escapeHtml(h)}</li>`).join("")}</ul>
+        </div>
+      `
+      : "";
+    const storyList = (ai.story || []).filter((ch) => ch && (ch.title || ch.summary));
+    const storyHtml = storyList.length
+      ? `
+        <div class="analysis-sub story-section mt-3">
+          <h3>${escapeHtml(t("rep.storyTitle"))}</h3>
+          <ol class="story-timeline">
+            ${storyList
+              .map(
+                (ch, idx) => `
+                  <li class="story-chapter">
+                    <span class="story-num mono">${idx + 1}</span>
+                    <div class="story-body">
+                      <div class="story-head">
+                        ${ch.rounds ? `<span class="story-rounds mono">${escapeHtml(ch.rounds)}</span>` : ""}
+                        <strong class="story-title">${escapeHtml(ch.title || "")}</strong>
+                      </div>
+                      <p class="story-summary">${escapeHtml(ch.summary || "")}${renderEvidenceChips(ch.evidence_ids)}</p>
+                    </div>
+                  </li>
+                `
+              )
+              .join("")}
+          </ol>
+        </div>
+      `
+      : "";
     const workedHtml = (ai.what_worked || [])
       .map((item) => `<li>${escapeHtml(item.point || "")}${renderEvidenceChips(item.evidence_ids)}</li>`)
       .join("");
@@ -181,6 +216,8 @@ export async function loadAndRenderReport() {
       </div>
       <p class="analysis-verdict-text">${escapeHtml(ai.goal_verdict)}</p>
       ${fallbackHtml}
+      ${highlightsHtml}
+      ${storyHtml}
       <div class="analysis-split mt-3">
         <div class="analysis-col analysis-col-ok">
           <h3>${escapeHtml(t("rep.whatWorked"))}</h3>
