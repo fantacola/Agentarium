@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from app.providers.base import ModelProvider, ProviderResult
+from app.providers.demo_scenarios import pick_emergent_demo_turn
 
 
 def _is_optics_prompt(prompt: str, title: str) -> bool:
@@ -1382,7 +1383,23 @@ class DemoProvider(ModelProvider):
         token_budget_enabled = bool(context.get("token_budget_enabled", False))
 
         is_en = _is_english_prompt(prompt, title)
-        if token_budget_enabled and sandbox_env == "none":
+        emergent_payload = (
+            pick_emergent_demo_turn(
+                title=title,
+                prompt=prompt,
+                agent_name=agent_name,
+                agent_index=agent_index,
+                round_num=round_num,
+                peer_names=peer_names,
+                context=context,
+                is_en=is_en,
+            )
+            if sandbox_env == "none"
+            else None
+        )
+        if emergent_payload is not None:
+            payload = emergent_payload
+        elif token_budget_enabled and sandbox_env == "none":
             payload = (
                 self._token_survival_turn_en(agent_name, agent_index, round_num, peer_names, context)
                 if is_en

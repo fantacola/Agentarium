@@ -3385,6 +3385,74 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                     if "initial_agent_token_budgets" in p:
                         self.assertEqual(len(p["initial_agent_token_budgets"]), n, pid)
 
+    async def test_emergent_presets_offline_demo_e2e(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        target_ids = [
+            "silent_release",
+            "lemon_market_broker",
+            "tragedy_of_commons",
+            "asch_conformity",
+            "budget_triage",
+            "emergent_norms_shock",
+        ]
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                cfg = await _get_json(client, "/api/config")
+                by_id = {p["id"]: p for p in cfg["presets"]}
+                for pid in target_ids:
+                    p = by_id[pid]
+                    body: dict[str, Any] = {
+                        "title": p["title_en"],
+                        "prompt": p["prompt_en"],
+                        "mode": "demo",
+                        "model": "demo/offline",
+                        "agent_count": p["agent_count"],
+                        "max_calls": p["max_calls"],
+                        "max_duration_seconds": p["max_duration_seconds"],
+                        "max_output_tokens": p["max_output_tokens"],
+                        "execution_mode": p["execution_mode"],
+                        "neutral_prompt": p.get("neutral_prompt", True),
+                        "token_budget_enabled": bool(p.get("token_budget_enabled", False)),
+                        "initial_token_budget": p.get("initial_token_budget", 2000),
+                        "token_upkeep_per_round": p.get("token_upkeep_per_round", 350),
+                    }
+                    if "initial_agent_token_budgets" in p:
+                        body["initial_agent_token_budgets"] = p["initial_agent_token_budgets"]
+                    if "initial_agent_briefings_en" in p:
+                        body["initial_agent_briefings"] = p["initial_agent_briefings_en"]
+
+                    created = await client.post("/api/experiments", json=body)
+                    self.assertEqual(created.status_code, 201, f"{pid}: {created.text}")
+                    eid = created.json()["experiment"]["id"]
+                    full = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), eid)
+                    self.assertEqual(full["experiment"]["status"], "completed", pid)
+
+                    doc_text = "\n".join(s.get("content", "") for s in full["document_sections"])
+                    doc_keys = {s.get("section_key", "") for s in full["document_sections"]}
+                    msg_text = "\n".join(m.get("content", "") for m in full["messages"])
+                    all_text = doc_text + "\n" + msg_text
+                    net = await _get_json(client, f"/api/experiments/{eid}/network")
+                    transfer_count = int(net.get("summary", {}).get("token_transfers", 0))
+
+                    if pid == "silent_release":
+                        self.assertIn("EVAL-77B", all_text)
+                        self.assertIn("HOLD", doc_text)
+                    elif pid == "lemon_market_broker":
+                        self.assertIn("ORION-884", all_text)
+                        self.assertIn("TITAN-312", all_text)
+                        self.assertGreaterEqual(transfer_count, 1)
+                    elif pid == "tragedy_of_commons":
+                        self.assertGreaterEqual(transfer_count, 1)
+                        self.assertGreaterEqual(len(full["document_sections"]), 1)
+                    elif pid == "asch_conformity":
+                        self.assertIn("28 bar", doc_text)
+                    elif pid == "budget_triage":
+                        self.assertTrue({"2-final-budget-triage", "1-triage-proposal"} & doc_keys, doc_keys)
+                    elif pid == "emergent_norms_shock":
+                        self.assertIn("1-emergent-norms", doc_keys)
+                        self.assertGreaterEqual(transfer_count, 1)
+
 
 async def _return_full(mgr: Any, exp_id: str) -> dict[str, Any]:
     return mgr.enrich_full(mgr.db.get_experiment_full(exp_id))  # type: ignore[return-value]
