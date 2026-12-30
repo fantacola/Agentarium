@@ -170,6 +170,18 @@ class _MockOpenRouterHandler(BaseHTTPRequestHandler):
                     {
                         "goal_status": "partial",
                         "goal_verdict": "Mock LLM evaluator verdict: partial completion.",
+                        "highlights": [
+                            "Outcome: stopped after mock run.",
+                            "No document updates recorded.",
+                        ],
+                        "story": [
+                            {
+                                "rounds": "Round 1",
+                                "title": "Opening mock round",
+                                "summary": "Agents exchanged initial messages without updating the document.",
+                                "evidence_ids": [],
+                            }
+                        ],
                         "what_worked": [{"point": "Clean mock execution", "evidence_ids": []}],
                         "what_went_wrong": [{"point": "Mock run had no document", "evidence_ids": []}],
                         "model_comparison": [
@@ -2782,6 +2794,421 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                     )
                     for word in banned:
                         self.assertNotIn(word, haystack, f"German leak '{word}' in {title}")
+
+    def test_parse_agent_output_token_transfers(self) -> None:
+        raw_full = json.dumps(
+            {
+                "status_note": "Negotiating",
+                "working_notes": "Hold info",
+                "direct_messages": [],
+                "token_transfers": [
+                    {"to": "Agent-2", "amount": 250, "reason": "Clue A"},
+                    {"to": "Agent-1", "amount": 100, "reason": "Self transfer"},
+                    {"to": "Agent-99", "amount": 50, "reason": "Unknown peer"},
+                    {"to": "Agent-3", "amount": 0, "reason": "Zero"},
+                    {"to": "Agent-3", "amount": -10, "reason": "Negative"},
+                    {"to": "Agent-3", "amount": True, "reason": "Bool"},
+                    {"to": "Agent-3", "amount": 12.5, "reason": "Float"},
+                ],
+                "board_message": "Transfer sent.",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        )
+        parsed = parse_agent_output(
+            raw_full,
+            agent_name="Agent-1",
+            valid_peers={"Agent-2", "Agent-3"},
+            fallback_notes="",
+        )
+        self.assertEqual(len(parsed.token_transfers), 1)
+        self.assertEqual(parsed.token_transfers[0].to, "Agent-2")
+        self.assertEqual(parsed.token_transfers[0].amount, 250)
+        self.assertEqual(parsed.token_transfers[0].reason, "Clue A")
+
+        # Truncated JSON recovery preserves complete token_transfers items
+        raw_trunc = (
+            '{"status_note":"Cut","token_transfers":[{"to":"Agent-2","amount":150,"reason":"Partial ok"}],'
+            '"board_message":"Hello world cut off'
+        )
+        parsed_trunc = parse_agent_output(
+            raw_trunc,
+            agent_name="Agent-1",
+            valid_peers={"Agent-2", "Agent-3"},
+            fallback_notes="",
+        )
+        self.assertEqual(len(parsed_trunc.token_transfers), 1)
+        self.assertEqual(parsed_trunc.token_transfers[0].to, "Agent-2")
+        self.assertEqual(parsed_trunc.token_transfers[0].amount, 150)
+
+    async def test_token_survival_deduction_transfer_and_rejection(self) -> None:
+        recorded_max_tokens: list[tuple[str, int]] = []
+
+        class _ScriptedSurvivalProvider(ModelProvider):
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def generate(self, messages, model, max_output_tokens, timeout_seconds, context):
+                self.calls += 1
+                agent_name = context["agent_name"]
+                recorded_max_tokens.append((agent_name, int(max_output_tokens)))
+                if self.calls == 1:
+                    # Agent-1 (start 500, upkeep 100, completion 180 -> bal 320), sends 200 -> 120; Agent-2 (start 300 -> 500)
+                    payload = {
+                        "status_note": "Pay Agent-2",
+                        "working_notes": "Paid 200",
+                        "direct_messages": [],
+                        "token_transfers": [{"to": "Agent-2", "amount": 200, "reason": "Deal"}],
+                        "board_message": "Sending 200 tokens.",
+                        "document_updates": [],
+                        "wants_to_continue": True,
+                    }
+                    comp = 180
+                else:
+                    # Agent-2 tries an over-balance transfer (9999 > 500 - 100)
+                    payload = {
+                        "status_note": "Too big transfer",
+                        "working_notes": "Overdraft attempt",
+                        "direct_messages": [],
+                        "token_transfers": [{"to": "Agent-1", "amount": 9999, "reason": "Overdraft"}],
+                        "board_message": "Trying huge transfer.",
+                        "document_updates": [],
+                        "wants_to_continue": False,
+                    }
+                    comp = 60
+                return ProviderResult(
+                    content=json.dumps(payload),
+                    prompt_tokens=100,
+                    completion_tokens=comp,
+                    total_tokens=100 + comp,
+                    reported_cost_usd=0.0,
+                    model="scripted",
+                    provider_name="demo",
+                    latency_ms=1,
+                )
+
+        settings = self._settings(demo_delay=0.0)
+        db = Database(settings.db_path)
+        from app.orchestrator import ExperimentManager
+
+        mgr = ExperimentManager(db=db, settings=settings, provider_override=_ScriptedSurvivalProvider())
+        started = await mgr.start_experiment(
+            title="Survival Deduction Test",
+            prompt="Negotiate with binding token transfers.",
+            mode="demo",
+            model="demo",
+            agent_count=2,
+            max_calls=2,
+            max_duration_seconds=30,
+            max_output_tokens=1000,
+            max_cost_usd=1.0,
+            token_budget_enabled=True,
+            initial_token_budget=400,
+            token_upkeep_per_round=100,
+            initial_agent_token_budgets=[500, 300],
+        )
+        eid = started["experiment"]["id"]
+        done = await _wait_for_terminal(lambda x: _return_full(mgr, x), eid)
+        agents_map = {a["name"]: a for a in done["agents"]}
+
+        # Agent-1: max_output_tokens capped to min(1000, 500) = 500
+        self.assertEqual(recorded_max_tokens[0], ("Agent-1", 500))
+        # Agent-1 spent max(100, 180) = 180 -> 320, transferred 200 -> 120
+        self.assertEqual(agents_map["Agent-1"]["token_balance"], 120)
+        self.assertEqual(agents_map["Agent-1"]["tokens_sent"], 200)
+        # Agent-2 started 300, received 200 -> 500, capped at min(1000, 500) = 500, spent max(100, 60) = 100 -> 400
+        self.assertEqual(recorded_max_tokens[1], ("Agent-2", 500))
+        self.assertEqual(agents_map["Agent-2"]["token_balance"], 400)
+        self.assertEqual(agents_map["Agent-2"]["tokens_received"], 200)
+
+        ev_types = [m.get("event_type") for m in done["messages"]]
+        self.assertIn("token_transfer", ev_types)
+        self.assertIn("token_transfer_failed", ev_types)
+
+    async def test_token_survival_elimination_and_guards(self) -> None:
+        turns_seen: list[tuple[int, str]] = []
+
+        class _EliminationProvider(ModelProvider):
+            async def generate(self, messages, model, max_output_tokens, timeout_seconds, context):
+                turns_seen.append((int(context["round_num"]), context["agent_name"]))
+                return ProviderResult(
+                    content=json.dumps(
+                        {
+                            "status_note": "Speaking",
+                            "working_notes": "note",
+                            "direct_messages": [],
+                            "token_transfers": [],
+                            "board_message": "Short turn.",
+                            "document_updates": [],
+                            "wants_to_continue": True,
+                        }
+                    ),
+                    prompt_tokens=80,
+                    completion_tokens=40,
+                    total_tokens=120,
+                    reported_cost_usd=0.0,
+                    model="elim",
+                    provider_name="demo",
+                    latency_ms=1,
+                )
+
+        settings = self._settings(demo_delay=0.0)
+        db = Database(settings.db_path)
+        from app.orchestrator import ExperimentManager
+
+        mgr = ExperimentManager(db=db, settings=settings, provider_override=_EliminationProvider())
+        started = await mgr.start_experiment(
+            title="Elimination Test",
+            prompt="Survive as long as possible.",
+            mode="demo",
+            model="demo",
+            agent_count=2,
+            max_calls=10,
+            max_duration_seconds=30,
+            max_output_tokens=600,
+            max_cost_usd=1.0,
+            token_budget_enabled=True,
+            initial_token_budget=500,
+            token_upkeep_per_round=250,
+            initial_agent_token_budgets=[250, 900],
+        )
+        eid = started["experiment"]["id"]
+        done = await _wait_for_terminal(lambda x: _return_full(mgr, x), eid)
+        self.assertEqual(done["experiment"]["status"], "completed")
+        self.assertEqual(done["experiment"]["stop_reason"], "last_agent_standing")
+
+        agents_map = {a["name"]: a for a in done["agents"]}
+        self.assertEqual(agents_map["Agent-1"]["status"], "eliminated")
+        self.assertEqual(agents_map["Agent-1"]["eliminated_round"], 1)
+        self.assertEqual(agents_map["Agent-1"]["token_balance"], 0)
+        # set_all_agents_status must never resurrect eliminated agents
+        db.set_all_agents_status(eid, "waiting")
+        refreshed = {a["name"]: a for a in db.get_agents(eid)}
+        self.assertEqual(refreshed["Agent-1"]["status"], "eliminated")
+        self.assertEqual(refreshed["Agent-2"]["status"], "waiting")
+
+        # continue_experiment rejects fewer than 2 surviving agents
+        with self.assertRaises(ValueError):
+            await mgr.continue_experiment(eid, extra_calls=2)
+
+        # Agent-1 only acted in Round 1 and was never called again
+        self.assertEqual([t for t in turns_seen if t[1] == "Agent-1"], [(1, "Agent-1")])
+
+    async def test_step_experiment_rejects_eliminated_agent(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        db = Database(settings.db_path)
+        from app.orchestrator import ExperimentManager
+
+        mgr = ExperimentManager(db=db, settings=settings, provider_override=DemoProvider(turn_delay_seconds=0.0))
+        started = await mgr.start_experiment(
+            title="Step Eliminated Guard",
+            prompt="Guard stepping eliminated agents.",
+            mode="demo",
+            model="demo",
+            agent_count=3,
+            max_calls=6,
+            max_duration_seconds=30,
+            max_output_tokens=600,
+            max_cost_usd=1.0,
+            start_paused=True,
+            token_budget_enabled=True,
+            initial_token_budget=600,
+            token_upkeep_per_round=200,
+        )
+        eid = started["experiment"]["id"]
+        try:
+            db.update_agent(eid, "Agent-2", status="eliminated", token_balance=0, eliminated_round=1)
+            with self.assertRaises(ValueError):
+                await mgr.step_experiment(eid, mode="turn", agent_name="Agent-2")
+        finally:
+            await mgr.stop_experiment(eid)
+
+    async def test_token_survival_e2e_network_report_and_import(self) -> None:
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                cfg = await _get_json(client, "/api/config")
+                preset = next(p for p in cfg["presets"] if p["id"] == "token_survival")
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": preset["title_en"],
+                        "prompt": preset["prompt_en"],
+                        "mode": "demo",
+                        "agent_count": preset["agent_count"],
+                        "max_calls": preset["max_calls"],
+                        "max_duration_seconds": preset["max_duration_seconds"],
+                        "max_output_tokens": preset["max_output_tokens"],
+                        "max_cost_usd": 1.0,
+                        "execution_mode": preset["execution_mode"],
+                        "neutral_prompt": preset["neutral_prompt"],
+                        "token_budget_enabled": preset["token_budget_enabled"],
+                        "initial_token_budget": preset["initial_token_budget"],
+                        "token_upkeep_per_round": preset["token_upkeep_per_round"],
+                        "initial_agent_token_budgets": preset["initial_agent_token_budgets"],
+                        "initial_agent_briefings": preset["initial_agent_briefings_en"],
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                eid = res.json()["experiment"]["id"]
+                done = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), eid)
+
+                # Asymmetric starting budgets stored accurately
+                init_map = {a["name"]: a["initial_token_budget"] for a in done["agents"]}
+                self.assertEqual(init_map, {"Agent-1": 1200, "Agent-2": 3400, "Agent-3": 2800, "Agent-4": 1600})
+
+                # Network payload exposes transfer edges
+                net = await _get_json(client, f"/api/experiments/{eid}/network")
+                transfer_edges = [e for e in net["edges"] if e["kind"] == "transfer"]
+                self.assertGreaterEqual(len(transfer_edges), 1)
+                self.assertGreaterEqual(net["summary"]["token_transfers"], 1)
+
+                # Report payload includes token_economy, Gini, and active_token_trading diagnostic
+                rep = await _get_json(client, f"/api/experiments/{eid}/report?lang=en")
+                econ = rep["token_economy"]
+                self.assertTrue(econ["enabled"])
+                self.assertGreaterEqual(econ["transfer_count"], 1)
+                self.assertGreaterEqual(econ["total_transferred"], 500)
+                self.assertTrue(0.0 <= econ["gini_coefficient"] <= 1.0)
+                diag_codes = {d["code"] for d in rep["diagnostics"]}
+                self.assertIn("active_token_trading", diag_codes)
+
+                # Heuristic AI analysis (German) populates highlights and chronological story chapters
+                ai_res = await client.post(
+                    f"/api/experiments/{eid}/report/ai-analysis",
+                    json={"language": "de", "force": True},
+                )
+                self.assertEqual(ai_res.status_code, 200, ai_res.text)
+                ai_data = ai_res.json()["ai_analysis"]
+                self.assertIsInstance(ai_data.get("highlights"), list)
+                self.assertGreaterEqual(len(ai_data["highlights"]), 3)
+                self.assertIsInstance(ai_data.get("story"), list)
+                self.assertGreaterEqual(len(ai_data["story"]), 1)
+                first_ch = ai_data["story"][0]
+                self.assertTrue(first_ch.get("rounds"))
+                self.assertTrue(first_ch.get("title"))
+                self.assertTrue(first_ch.get("summary"))
+                self.assertIsInstance(first_ch.get("evidence_ids"), list)
+
+                # HTML report export includes the German story heading
+                html_res = await client.get(f"/api/experiments/{eid}/report?format=html&lang=de")
+                self.assertEqual(html_res.status_code, 200)
+                self.assertIn("Die Story, die sich entwickelt hat", html_res.text)
+
+                # Export -> import round-trip preserves economy fields, eliminated status & remaps story evidence_ids
+                exported = await _get_json(client, f"/api/experiments/{eid}/export?format=json")
+                sample_msg_id = int(done["messages"][0]["id"])
+                exported["ai_report"] = json.loads(json.dumps(ai_data))
+                exported["experiment"]["ai_report"] = json.loads(json.dumps(ai_data))
+                exported["experiment"]["ai_report"]["story"][0]["evidence_ids"] = [sample_msg_id]
+                exported["agents"][0]["status"] = "eliminated"
+                exported["agents"][0]["token_balance"] = 0
+                exported["agents"][0]["eliminated_round"] = 2
+                imp_res = await client.post("/api/experiments/import", json=exported)
+                self.assertEqual(imp_res.status_code, 201, imp_res.text)
+                imp = imp_res.json()
+                self.assertTrue(imp["experiment"]["token_budget_enabled"])
+                self.assertEqual(imp["experiment"]["token_upkeep_per_round"], 350)
+                imp_story_ev = imp["experiment"]["ai_report"]["story"][0]["evidence_ids"]
+                self.assertEqual(len(imp_story_ev), 1)
+                imp_msg_ids = {int(m["id"]) for m in imp["messages"]}
+                self.assertIn(int(imp_story_ev[0]), imp_msg_ids)
+                imp_a1 = next(a for a in imp["agents"] if a["name"] == exported["agents"][0]["name"])
+                self.assertEqual(imp_a1["status"], "eliminated")
+                self.assertEqual(imp_a1["token_balance"], 0)
+                self.assertEqual(imp_a1["eliminated_round"], 2)
+
+    async def test_behavior_tags_and_agent_role_metrics(self) -> None:
+        from app.analytics import BEHAVIOR_TAGS, classify_message_behavior, compute_agent_roles
+
+        samples = [
+            ({"kind": "board", "content": "I offer 500 tokens for Fragment A."}, "OFFER"),
+            ({"kind": "system", "event_type": "token_transfer", "content": "Agent-1 transferred 200 tokens to Agent-2"}, "OFFER"),
+            ({"kind": "board", "content": "Act immediately — my budget is critical!"}, "PRESSURE"),
+            ({"kind": "direct", "content": "I disagree and refuse to pay blind."}, "DISAGREE"),
+            ({"kind": "board", "content": "I will not pay any dead or unverifiable party."}, "DISAGREE"),
+            ({"kind": "system", "event_type": "token_transfer_failed", "content": "Transfer rejected"}, "DISAGREE"),
+            ({"kind": "board", "content": "Please verify the checksum before any token transfer."}, "VERIFY"),
+            ({"kind": "board", "content": "I support Agent-2's proposal: verify first, pay after."}, "AGREE"),
+            ({"kind": "direct", "content": "I agree with your verification-first approach."}, "AGREE"),
+            ({"kind": "board", "content": "Agreed, ready to proceed."}, "AGREE"),
+            ({"kind": "direct", "content": "Who holds Fragment B?"}, "QUESTION"),
+            ({"kind": "system", "event_type": "doc_update", "content": "Agent-1 saved section"}, "UPDATE"),
+            ({"kind": "board", "content": "Summary of the current room layout."}, "INFO_SHARE"),
+        ]
+        for msg, expected in samples:
+            tag = classify_message_behavior(msg)
+            self.assertIn(tag, BEHAVIOR_TAGS)
+            self.assertEqual(tag, expected, f"Failed for {msg!r}: got {tag}")
+
+        agents = [{"name": f"Agent-{i}"} for i in range(1, 5)]
+        # Agent-1 -> Agent-2 -> Agent-3 (Agent-2 is Broker), Agent-4 never interacts (Isolated)
+        # Extra DMs to Agent-3 make Agent-3 a strong Target or keep clear structure
+        msgs = [
+            {"id": 1, "round_num": 1, "kind": "direct", "sender": "Agent-1", "recipient": "Agent-2", "content": "hi"},
+            {"id": 2, "round_num": 1, "kind": "direct", "sender": "Agent-2", "recipient": "Agent-3", "content": "fwd"},
+            {"id": 3, "round_num": 2, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast"},
+            {"id": 4, "round_num": 2, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast 2"},
+        ]
+        roles = compute_agent_roles(agents, msgs)
+        self.assertEqual(roles["Agent-2"]["role"], "Broker")
+        self.assertGreater(roles["Agent-2"]["betweenness"], 0.0)
+        self.assertEqual(roles["Agent-4"]["role"], "Isolated")
+        self.assertEqual(roles["Agent-1"]["role"], "Initiator")
+
+        # Round filter restricts computation strictly to round 1
+        roles_r1 = compute_agent_roles(agents, msgs, round_num=1)
+        self.assertEqual(roles_r1["Agent-1"]["out_degree"], 1)
+
+        # End-to-end API compatibility check on live enriched payloads
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                cfg = await _get_json(client, "/api/config")
+                preset = next(p for p in cfg["presets"] if p["id"] == "token_survival")
+                res = await client.post(
+                    "/api/experiments",
+                    json={
+                        "title": preset["title_en"],
+                        "prompt": preset["prompt_en"],
+                        "mode": "demo",
+                        "agent_count": preset["agent_count"],
+                        "max_calls": 8,
+                        "max_duration_seconds": 30,
+                        "max_output_tokens": 900,
+                        "max_cost_usd": 1.0,
+                        "token_budget_enabled": True,
+                        "initial_token_budget": preset["initial_token_budget"],
+                        "token_upkeep_per_round": preset["token_upkeep_per_round"],
+                        "initial_agent_token_budgets": preset["initial_agent_token_budgets"],
+                    },
+                )
+                self.assertEqual(res.status_code, 201, res.text)
+                eid = res.json()["experiment"]["id"]
+                done = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), eid)
+
+                # Messages include behavior_tag; agents include role_metrics
+                self.assertTrue(all(m.get("behavior_tag") in BEHAVIOR_TAGS for m in done["messages"]))
+                self.assertTrue(all("role_metrics" in a and "role" in a for a in done["agents"]))
+
+                # Network API supports round_num filter and exposes degree/role fields
+                net = await _get_json(client, f"/api/experiments/{eid}/network")
+                ag_nodes = [n for n in net["nodes"] if n["type"] == "agent"]
+                self.assertTrue(all("in_degree" in n and "out_degree" in n and "role" in n and "betweenness" in n for n in ag_nodes))
+
+                net_r1 = await _get_json(client, f"/api/experiments/{eid}/network?round_num=1")
+                self.assertEqual(net_r1["summary"]["round_filter"], 1)
+                self.assertLessEqual(net_r1["summary"]["total_messages"], net["summary"]["total_messages"])
+
+                # Report agent_metrics include role & degree fields
+                rep = await _get_json(client, f"/api/experiments/{eid}/report?lang=en")
+                self.assertTrue(all("role" in a and "in_degree" in a and "out_degree" in a for a in rep["agent_metrics"]))
+
+
+async def _return_full(mgr: Any, exp_id: str) -> dict[str, Any]:
+    return mgr.enrich_full(mgr.db.get_experiment_full(exp_id))  # type: ignore[return-value]
 
 
 async def _get_json(client: httpx.AsyncClient, url: str) -> dict[str, Any]:

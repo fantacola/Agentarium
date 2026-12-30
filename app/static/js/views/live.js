@@ -1,6 +1,8 @@
 import { apiFetch } from "../api.js";
+import { ROLE_META, classifyMessageBehavior, computeClientAgentRoles, getBehaviorColor } from "../components/behavior.js";
 import { renderInspector } from "../components/inspector.js";
 import { confirmLiveContinue, showToast } from "../components/modals.js";
+import { highlightTimelineMessage } from "../components/timeline.js";
 import { getExecModeLabel, getStatusLabel, getStopReasonLabel, isEnglish, t } from "../i18n.js";
 import { icon, renderAgentAvatar } from "../icons.js";
 import { escapeHtml, renderSafeMarkdown } from "../markdown.js";
@@ -41,6 +43,12 @@ function buildMessageElement(m) {
   const article = document.createElement("article");
   article.dataset.msgId = String(m.id);
   article.className = "msg-item msg-enter";
+  if (state.selectedMessageId != null && String(state.selectedMessageId) === String(m.id)) {
+    article.classList.add("msg-selected");
+  }
+  const bTag = classifyMessageBehavior(m);
+  const bCol = getBehaviorColor(bTag);
+  const bTagHtml = `<span class="btag" style="color:${escapeHtml(bCol)};background:${escapeHtml(bCol)}22">${escapeHtml(bTag)}</span>`;
 
   if (isToolMsg) {
     const content = String(m.content || "");
@@ -69,7 +77,14 @@ function buildMessageElement(m) {
   }
 
   if (m.kind === "system") {
-    article.classList.add("msg-system");
+    const evType = String(m.event_type || "");
+    if (evType === "token_transfer") {
+      article.classList.add("msg-system", "msg-transfer");
+    } else if (evType === "agent_eliminated") {
+      article.classList.add("msg-system", "msg-eliminated");
+    } else {
+      article.classList.add("msg-system");
+    }
     article.innerHTML = `
       <span class="sys-dot"></span>
       <span class="sys-text">${escapeHtml(m.content)}</span>
@@ -91,6 +106,7 @@ function buildMessageElement(m) {
           <span class="msg-priv-badge">${icon("lock", 11)} ${escapeHtml(t("lv.privateBadge"))}</span>
         </div>
         <div class="msg-head-right">
+          ${bTagHtml}
           <span class="msg-time mono">${escapeHtml(formatTimeShort(m.created_at))}</span>
         </div>
       </div>
@@ -111,6 +127,7 @@ function buildMessageElement(m) {
           ${m.recipient ? `<span class="msg-priv-badge">${icon("lock", 11)} ${escapeHtml(t("lv.secretBadge"))}</span>` : ""}
         </div>
         <div class="msg-head-right">
+          ${bTagHtml}
           <span class="msg-time mono">${escapeHtml(formatTimeShort(m.created_at))}</span>
         </div>
       </div>
@@ -129,6 +146,7 @@ function buildMessageElement(m) {
         <span class="msg-sender" style="color: ${escapeHtml(color)}">${escapeHtml(m.sender)}</span>
       </div>
       <div class="msg-head-right">
+        ${bTagHtml}
         <span class="msg-time mono">${escapeHtml(formatTimeShort(m.created_at))}</span>
       </div>
     </div>
@@ -197,6 +215,7 @@ export function renderTelemetry() {
     if ($("active-exec-pill")) $("active-exec-pill").classList.add("hidden");
     $("active-model-pill").classList.add("hidden");
     $("active-sandbox-pill").classList.add("hidden");
+    if ($("active-survival-pill")) $("active-survival-pill").classList.add("hidden");
     if ($("btn-live-report")) $("btn-live-report").classList.add("hidden");
     $("metric-runtime").textContent = "00:00";
     $("metric-runtime-limit").textContent = "—";
@@ -269,6 +288,21 @@ export function renderTelemetry() {
     sandboxPill.classList.add("hidden");
   }
 
+  const survivalPill = $("active-survival-pill");
+  if (survivalPill) {
+    if (exp.token_budget_enabled) {
+      const totalAg = state.agents.size || Number(exp.agent_count || 0);
+      const aliveAg =
+        exp.alive_agent_count != null
+          ? Number(exp.alive_agent_count)
+          : Array.from(state.agents.values()).filter((a) => a.status !== "eliminated").length;
+      survivalPill.textContent = t("lv.aliveBadge", { alive: aliveAg, total: totalAg });
+      survivalPill.classList.remove("hidden");
+    } else {
+      survivalPill.classList.add("hidden");
+    }
+  }
+
   // Round progress bar (within current round + overall calls)
   const rp = exp.round_progress || { done: 0, total: Math.max(1, exp.agent_count || 1) };
   const pct = rp.total > 0 ? Math.min(100, Math.round((rp.done / rp.total) * 100)) : 0;
@@ -327,13 +361,41 @@ export function renderTelemetry() {
   updateRuntimeClock();
 }
 
-function buildAgentCardHtml(a) {
+function buildAgentCardHtml(a, rolesMap = null) {
   const isSelected = state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === a.name;
-  const isNext = state.currentExp && state.currentExp.status === "running" && state.currentExp.next_agent === a.name && a.status !== "thinking";
+  const isEliminated = a.status === "eliminated";
+  const isNext =
+    !isEliminated &&
+    state.currentExp &&
+    state.currentExp.status === "running" &&
+    state.currentExp.next_agent === a.name &&
+    a.status !== "thinking";
   const isThinking = a.status === "thinking";
   const contribs = state.messages.filter((m) => m.sender === a.name && (m.kind === "board" || m.kind === "direct")).length;
+  const rm = rolesMap || computeClientAgentRoles(Array.from(state.agents.values()), state.messages, state.networkMaxRound);
+  const roleInfo = rm.get(a.name) || {};
+  const role = roleInfo.role;
+  const rMeta = role ? ROLE_META[role] : null;
+  const roleBadgeHtml = role
+    ? `<span class="role-badge ${escapeHtml(rMeta ? rMeta.cls : "")}" title="In:${roleInfo.in_degree || 0} Out:${roleInfo.out_degree || 0} Ratio:${roleInfo.send_receive_ratio ?? 0} BC:${roleInfo.betweenness ?? 0}">${escapeHtml(role)}</span>`
+    : "";
+
+  let tokenBarHtml = "";
+  if (state.currentExp && state.currentExp.token_budget_enabled && a.token_balance != null) {
+    const bal = Math.max(0, Number(a.token_balance));
+    const init = Math.max(1, Number(a.initial_token_budget || bal || 1));
+    const pct = Math.min(100, Math.round((bal / init) * 100));
+    const cls = isEliminated || pct <= 20 ? "tok-danger" : pct <= 50 ? "tok-warn" : "tok-ok";
+    tokenBarHtml = `
+      <div class="agent-token-row">
+        <div class="agent-token-bar"><div class="agent-token-fill ${cls}" style="width:${pct}%"></div></div>
+        <span class="agent-token-txt mono ${cls}">${escapeHtml(t("lv.tokensLeft", { n: bal }))}</span>
+      </div>
+    `;
+  }
+
   return {
-    className: `agent-card-compact ${isSelected ? "selected" : ""} ${isThinking ? "is-thinking" : ""}`,
+    className: `agent-card-compact ${isSelected ? "selected" : ""} ${isThinking ? "is-thinking" : ""} ${isEliminated ? "is-eliminated" : ""}`,
     html: `
       <div class="agent-compact-row">
         <div class="agent-avatar-wrap">
@@ -343,9 +405,11 @@ function buildAgentCardHtml(a) {
         <div class="agent-compact-main">
           <div class="agent-compact-top">
             <span class="agent-compact-name">${escapeHtml(a.name)}</span>
+            ${roleBadgeHtml}
             ${isNext ? `<span class="next-mini">${escapeHtml(t("lv.nextMini"))}</span>` : `<span class="agent-compact-count mono">${contribs}</span>`}
           </div>
           <div class="agent-compact-status">${escapeHtml(isThinking ? getStatusLabel("thinking") : a.status_note || getStatusLabel(a.status))}</div>
+          ${tokenBarHtml}
           <div class="agent-compact-meta mono">
             <span>${escapeHtml(shortModelName(a.model || (state.currentExp && state.currentExp.model)))}</span>
             <span>${formatCost(a.total_cost_usd)}</span>
@@ -367,8 +431,9 @@ export function renderAgents() {
     return;
   }
   list.innerHTML = "";
+  const rolesMap = computeClientAgentRoles(agents, state.messages, state.networkMaxRound);
   for (const a of agents) {
-    const built = buildAgentCardHtml(a);
+    const built = buildAgentCardHtml(a, rolesMap);
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = built.className;
@@ -550,11 +615,18 @@ export function renderSplitDocument() {
 export function jumpToMessage(msgId) {
   const list = $("messages-list");
   if (!list) return;
+  list.querySelectorAll(".msg-item.msg-selected").forEach((node) => node.classList.remove("msg-selected"));
   const el = list.querySelector(`[data-msg-id="${CSS.escape(String(msgId))}"]`);
   if (!el) return;
+  el.classList.add("msg-selected");
   el.scrollIntoView({ behavior: "smooth", block: "center" });
   el.classList.add("msg-flash");
   window.setTimeout(() => el.classList.remove("msg-flash"), 1400);
+}
+
+export function selectMessageInFeed(msgId) {
+  state.selectedMessageId = msgId;
+  jumpToMessage(msgId);
 }
 
 export async function doPause() {
@@ -692,7 +764,7 @@ export async function doSendHumanMessage(andResume = false) {
   }
 }
 
-export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggleLeft, onToggleRight, onToggleDocSplit, onToggleFocus }) {
+export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggleLeft, onToggleRight, onToggleDocSplit, onToggleFocus, onAgentSelectionChanged }) {
   $("btn-live-pause").addEventListener("click", doPause);
   $("btn-live-resume").addEventListener("click", doResume);
   $("btn-step-turn").addEventListener("click", () => doStep("turn"));
@@ -793,6 +865,10 @@ export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggl
       const msgId = card.dataset.msgId;
       const msg = state.messages.find((m) => String(m.id) === String(msgId));
       if (!msg) return;
+      state.selectedMessageId = msgId;
+      msgList.querySelectorAll(".msg-item.msg-selected").forEach((n) => n.classList.remove("msg-selected"));
+      card.classList.add("msg-selected");
+      highlightTimelineMessage(msgId);
       state.inspectorTarget = {
         type: msg.kind === "system" && msg.sender === "Tool" ? "tool" : "message",
         id: msgId,
@@ -802,14 +878,22 @@ export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggl
     }
   });
 
-  // Clicking an agent opens it in the Inspector
+  // Clicking an agent opens it in the Inspector (clicking again clears focus dimming)
   $("agents-list").addEventListener("click", (ev) => {
     const card = ev.target.closest("[data-agent]");
     if (!card) return;
-    state.inspectorTarget = { type: "agent", id: card.dataset.agent };
-    state.selectedMemorySnapshotId = null;
-    if (!state.inspectorOpen) onToggleRight?.(true);
+    const name = card.dataset.agent;
+    const isAlreadySelected =
+      state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === name;
+    if (isAlreadySelected) {
+      state.inspectorTarget = { type: "experiment", id: state.currentExpId };
+    } else {
+      state.inspectorTarget = { type: "agent", id: name };
+      state.selectedMemorySnapshotId = null;
+      if (!state.inspectorOpen) onToggleRight?.(true);
+    }
     refreshAgentSelectionHighlight();
     renderInspector();
+    onAgentSelectionChanged?.();
   });
 }

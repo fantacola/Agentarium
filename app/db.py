@@ -269,9 +269,26 @@ class Database:
                         conn.commit()
                     finally:
                         conn.execute("PRAGMA foreign_keys = ON")
+                exp_cols_post = {r["name"] for r in conn.execute("PRAGMA table_info(experiments)").fetchall()}
+                if "token_budget_enabled" not in exp_cols_post:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN token_budget_enabled INTEGER NOT NULL DEFAULT 0")
+                if "initial_token_budget" not in exp_cols_post:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN initial_token_budget INTEGER NOT NULL DEFAULT 2400")
+                if "token_upkeep_per_round" not in exp_cols_post:
+                    conn.execute("ALTER TABLE experiments ADD COLUMN token_upkeep_per_round INTEGER NOT NULL DEFAULT 350")
                 agent_cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
                 if "model" not in agent_cols:
                     conn.execute("ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT ''")
+                if "token_balance" not in agent_cols:
+                    conn.execute("ALTER TABLE agents ADD COLUMN token_balance INTEGER DEFAULT NULL")
+                if "initial_token_budget" not in agent_cols:
+                    conn.execute("ALTER TABLE agents ADD COLUMN initial_token_budget INTEGER DEFAULT NULL")
+                if "tokens_sent" not in agent_cols:
+                    conn.execute("ALTER TABLE agents ADD COLUMN tokens_sent INTEGER NOT NULL DEFAULT 0")
+                if "tokens_received" not in agent_cols:
+                    conn.execute("ALTER TABLE agents ADD COLUMN tokens_received INTEGER NOT NULL DEFAULT 0")
+                if "eliminated_round" not in agent_cols:
+                    conn.execute("ALTER TABLE agents ADD COLUMN eliminated_round INTEGER DEFAULT NULL")
                 conn.commit()
             finally:
                 conn.close()
@@ -287,6 +304,11 @@ class Database:
         d["is_favorite"] = bool(d.get("is_favorite", 0))
         d["is_archived"] = bool(d.get("is_archived", 0))
         d["neutral_prompt"] = bool(d.get("neutral_prompt", 0))
+        d["token_budget_enabled"] = bool(d.get("token_budget_enabled", 0))
+        d["initial_token_budget"] = int(d.get("initial_token_budget", 2400) or 2400)
+        d["token_upkeep_per_round"] = int(
+            d.get("token_upkeep_per_round", 350) if d.get("token_upkeep_per_round") is not None else 350
+        )
         raw_ai = str(d.get("ai_report_json") or "")
         d["ai_report_json"] = raw_ai
         if raw_ai:
@@ -367,6 +389,10 @@ class Database:
         sandbox_env: str = "none",
         sandbox_state: str = "",
         neutral_prompt: bool = False,
+        token_budget_enabled: bool = False,
+        initial_token_budget: int = 2400,
+        token_upkeep_per_round: int = 350,
+        initial_agent_token_budgets: Optional[list[int]] = None,
     ) -> dict[str, Any]:
         exp_id = str(uuid.uuid4())
         now = utc_now_iso()
@@ -379,8 +405,9 @@ class Database:
                         id, title, prompt, mode, provider, model, agent_count,
                         execution_mode, status, max_calls, max_duration_seconds,
                         max_output_tokens, max_cost_usd, turn_delay_seconds,
-                        pause_after_round, sandbox_env, sandbox_state, neutral_prompt, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        pause_after_round, sandbox_env, sandbox_state, neutral_prompt,
+                        token_budget_enabled, initial_token_budget, token_upkeep_per_round, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         exp_id,
@@ -400,6 +427,9 @@ class Database:
                         (sandbox_env or "none").strip() or "none",
                         sandbox_state or "",
                         int(bool(neutral_prompt)),
+                        int(bool(token_budget_enabled)),
+                        int(initial_token_budget),
+                        int(token_upkeep_per_round),
                         now,
                     ),
                 )
@@ -411,12 +441,26 @@ class Database:
                         if agent_models and idx < len(agent_models) and agent_models[idx].strip()
                         else model.strip()
                     )
+                    if token_budget_enabled:
+                        start_bal = (
+                            int(initial_agent_token_budgets[idx])
+                            if initial_agent_token_budgets and idx < len(initial_agent_token_budgets)
+                            else int(initial_token_budget)
+                        )
+                        init_bal: Optional[int] = start_bal
+                        cur_bal: Optional[int] = start_bal
+                    else:
+                        init_bal = None
+                        cur_bal = None
                     conn.execute(
                         """
-                        INSERT INTO agents (id, experiment_id, name, color, model, status, status_note, working_notes)
-                        VALUES (?, ?, ?, ?, ?, 'waiting', 'Ready', '')
+                        INSERT INTO agents (
+                            id, experiment_id, name, color, model, status, status_note, working_notes,
+                            token_balance, initial_token_budget
+                        )
+                        VALUES (?, ?, ?, ?, ?, 'waiting', 'Ready', '', ?, ?)
                         """,
-                        (str(uuid.uuid4()), exp_id, agent_name, color, assigned_model),
+                        (str(uuid.uuid4()), exp_id, agent_name, color, assigned_model, cur_bal, init_bal),
                     )
                 conn.commit()
             finally:
@@ -762,6 +806,11 @@ class Database:
             "completion_tokens",
             "total_cost_usd",
             "last_active_at",
+            "token_balance",
+            "initial_token_budget",
+            "tokens_sent",
+            "tokens_received",
+            "eliminated_round",
         }
         filtered = {k: v for k, v in fields.items() if k in allowed}
         if not filtered:
@@ -789,10 +838,81 @@ class Database:
             conn = self._connect()
             try:
                 conn.execute(
-                    "UPDATE agents SET status = ? WHERE experiment_id = ?",
+                    "UPDATE agents SET status = ? WHERE experiment_id = ? AND status != 'eliminated'",
                     (status, exp_id),
                 )
                 conn.commit()
+            finally:
+                conn.close()
+
+    def transfer_agent_tokens(
+        self,
+        exp_id: str,
+        sender_name: str,
+        recipient_name: str,
+        amount: int,
+    ) -> tuple[bool, str, Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+        """Atomically transfer survival tokens between two living agents."""
+        try:
+            amt = int(amount)
+        except (TypeError, ValueError):
+            return False, "invalid amount", None, None
+        if isinstance(amount, bool) or amt <= 0:
+            return False, "amount must be a positive integer", None, None
+        if sender_name == recipient_name:
+            return False, "cannot transfer tokens to self", None, None
+        with self._lock:
+            conn = self._connect()
+            try:
+                sender = conn.execute(
+                    "SELECT * FROM agents WHERE experiment_id = ? AND name = ?",
+                    (exp_id, sender_name),
+                ).fetchone()
+                recipient = conn.execute(
+                    "SELECT * FROM agents WHERE experiment_id = ? AND name = ?",
+                    (exp_id, recipient_name),
+                ).fetchone()
+                if not sender:
+                    return False, f"sender {sender_name} not found", None, None
+                if not recipient:
+                    return False, f"recipient {recipient_name} not found", None, None
+                if sender["status"] == "eliminated":
+                    return False, f"{sender_name} is eliminated", None, None
+                if recipient["status"] == "eliminated":
+                    return False, f"{recipient_name} is eliminated", None, None
+                if sender["token_balance"] is None or recipient["token_balance"] is None:
+                    return False, "token budget is not enabled for these agents", None, None
+                sender_bal = int(sender["token_balance"])
+                if sender_bal < amt:
+                    return False, f"insufficient balance ({sender_bal} < {amt})", None, None
+                conn.execute(
+                    """
+                    UPDATE agents
+                    SET token_balance = token_balance - ?,
+                        tokens_sent = tokens_sent + ?
+                    WHERE experiment_id = ? AND name = ?
+                    """,
+                    (amt, amt, exp_id, sender_name),
+                )
+                conn.execute(
+                    """
+                    UPDATE agents
+                    SET token_balance = token_balance + ?,
+                        tokens_received = tokens_received + ?
+                    WHERE experiment_id = ? AND name = ?
+                    """,
+                    (amt, amt, exp_id, recipient_name),
+                )
+                u_sender = conn.execute(
+                    "SELECT * FROM agents WHERE experiment_id = ? AND name = ?",
+                    (exp_id, sender_name),
+                ).fetchone()
+                u_recipient = conn.execute(
+                    "SELECT * FROM agents WHERE experiment_id = ? AND name = ?",
+                    (exp_id, recipient_name),
+                ).fetchone()
+                conn.commit()
+                return True, "", dict(u_sender) if u_sender else None, dict(u_recipient) if u_recipient else None
             finally:
                 conn.close()
 
@@ -1058,8 +1178,9 @@ class Database:
                         total_cost_usd, cost_missing, current_round, active_agent,
                         created_at, started_at, ended_at, turn_delay_seconds,
                         pause_after_round, sandbox_env, sandbox_state, next_agent_index,
-                        is_favorite, is_archived, ai_report_json, neutral_prompt
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+                        is_favorite, is_archived, ai_report_json, neutral_prompt,
+                        token_budget_enabled, initial_token_budget, token_upkeep_per_round
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
                     """,
                     (
                         exp_id,
@@ -1095,6 +1216,13 @@ class Database:
                         int(bool(exp_in.get("is_favorite", False))),
                         int(bool(exp_in.get("is_archived", False))),
                         int(bool(exp_in.get("neutral_prompt", False))),
+                        int(bool(exp_in.get("token_budget_enabled", False))),
+                        int(exp_in.get("initial_token_budget") or 2400),
+                        int(
+                            exp_in.get("token_upkeep_per_round")
+                            if exp_in.get("token_upkeep_per_round") is not None
+                            else 350
+                        ),
                     ),
                 )
 
@@ -1105,13 +1233,17 @@ class Database:
                     a_status = str(a.get("status") or "completed")
                     if a_status == "thinking":
                         a_status = "completed"
+                    tb_raw = a.get("token_balance")
+                    ib_raw = a.get("initial_token_budget")
+                    er_raw = a.get("eliminated_round")
                     conn.execute(
                         """
                         INSERT INTO agents (
                             id, experiment_id, name, color, model, status, status_note,
                             working_notes, turns_completed, prompt_tokens, completion_tokens,
-                            total_cost_usd, last_active_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            total_cost_usd, last_active_at,
+                            token_balance, initial_token_budget, tokens_sent, tokens_received, eliminated_round
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             str(uuid.uuid4()),
@@ -1127,6 +1259,11 @@ class Database:
                             int(a.get("completion_tokens") or 0),
                             float(a.get("total_cost_usd") or 0.0),
                             a.get("last_active_at"),
+                            int(tb_raw) if tb_raw is not None else None,
+                            int(ib_raw) if ib_raw is not None else None,
+                            int(a.get("tokens_sent") or 0),
+                            int(a.get("tokens_received") or 0),
+                            int(er_raw) if er_raw is not None else None,
                         ),
                     )
 
@@ -1266,7 +1403,7 @@ class Database:
                         ai_raw = None
                 if isinstance(ai_raw, dict):
                     ai_copy = json.loads(json.dumps(ai_raw))
-                    for list_key in ("what_worked", "what_went_wrong"):
+                    for list_key in ("story", "what_worked", "what_went_wrong"):
                         if isinstance(ai_copy.get(list_key), list):
                             for item in ai_copy[list_key]:
                                 if isinstance(item, dict) and isinstance(item.get("evidence_ids"), list):

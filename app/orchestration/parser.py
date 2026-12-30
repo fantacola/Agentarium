@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any, Optional
 
-from app.models import DirectMessageItem, DocumentUpdateItem, ParsedAgentTurn, ToolCallItem
+from app.models import DirectMessageItem, DocumentUpdateItem, ParsedAgentTurn, TokenTransferItem, ToolCallItem
 
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
@@ -223,6 +223,26 @@ def _filter_tool_calls(raw_calls: Any, allowed_tools: Optional[set[str]] = None)
     return calls
 
 
+def _filter_token_transfers(raw_transfers: Any, agent_name: str, valid_peers: set[str]) -> list[TokenTransferItem]:
+    transfers: list[TokenTransferItem] = []
+    if isinstance(raw_transfers, list):
+        for item in raw_transfers[:4]:
+            if not isinstance(item, dict):
+                continue
+            target = str(item.get("to") or "").strip()
+            if target not in valid_peers or target == agent_name:
+                continue
+            raw_amt = item.get("amount")
+            if isinstance(raw_amt, bool) or not isinstance(raw_amt, int):
+                continue
+            if raw_amt < 1:
+                continue
+            amount = min(raw_amt, 50000)
+            reason = str(item.get("reason") or "").strip()[:160]
+            transfers.append(TokenTransferItem(to=target, amount=amount, reason=reason))
+    return transfers
+
+
 def parse_agent_output(
     raw_text: str,
     agent_name: str,
@@ -242,12 +262,19 @@ def parse_agent_output(
         rec_status = _extract_json_string_field(candidate, "status_note")
         rec_dms_raw = _extract_complete_direct_messages(candidate)
         rec_tools_raw, _ = _extract_complete_json_array_items(candidate, "tool_calls")
+        rec_transfers_raw, _ = _extract_complete_json_array_items(candidate, "token_transfers")
         rec_doc_raw, doc_trailing = _extract_complete_json_array_items(candidate, "document_updates")
         recovered_last_doc = _recover_truncated_document_update(doc_trailing)
         if recovered_last_doc is not None:
             rec_doc_raw.append(recovered_last_doc)
 
-        if any(x is not None for x in (rec_board, rec_notes, rec_status)) or rec_dms_raw or rec_doc_raw or rec_tools_raw:
+        if (
+            any(x is not None for x in (rec_board, rec_notes, rec_status))
+            or rec_dms_raw
+            or rec_doc_raw
+            or rec_tools_raw
+            or rec_transfers_raw
+        ):
             wants_match = re.search(r'"wants_to_continue"\s*:\s*(true|false)', candidate, re.IGNORECASE)
             wants_to_continue = True if not wants_match else (wants_match.group(1).lower() == "true")
             pass_match = re.search(r'"pass_turn"\s*:\s*(true|false)', candidate, re.IGNORECASE)
@@ -257,6 +284,7 @@ def parse_agent_output(
                 direct_messages=_filter_direct_messages(rec_dms_raw, agent_name, valid_peers),
                 document_updates=_filter_document_updates(rec_doc_raw),
                 tool_calls=_filter_tool_calls(rec_tools_raw, allowed_tools),
+                token_transfers=_filter_token_transfers(rec_transfers_raw, agent_name, valid_peers),
                 working_notes=(rec_notes.strip()[:6000] if rec_notes is not None and rec_notes.strip() else fallback_notes),
                 status_note=(rec_status.strip()[:160] if rec_status is not None and rec_status.strip() else "Recovered output (truncated JSON)"),
                 wants_to_continue=wants_to_continue,
@@ -283,12 +311,14 @@ def parse_agent_output(
     direct_messages = _filter_direct_messages(data.get("direct_messages"), agent_name, valid_peers)
     document_updates = _filter_document_updates(data.get("document_updates"))
     tool_calls = _filter_tool_calls(data.get("tool_calls"), allowed_tools)
+    token_transfers = _filter_token_transfers(data.get("token_transfers"), agent_name, valid_peers)
 
     return ParsedAgentTurn(
         board_message=board_message,
         direct_messages=direct_messages,
         document_updates=document_updates,
         tool_calls=tool_calls,
+        token_transfers=token_transfers,
         working_notes=working_notes,
         status_note=status_note or ("Passed turn" if pass_turn else "Turn completed"),
         wants_to_continue=wants_to_continue,

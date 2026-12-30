@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.analytics import build_experiment_report, render_experiment_report_html
+from app.analytics import build_experiment_report, compute_agent_roles, render_experiment_report_html
 from app.config import Settings, get_settings
 from app.db import Database
 from app.models import (
@@ -198,7 +198,11 @@ def _render_shared_document_html(full: dict[str, Any]) -> str:
     )
 
 
-def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None) -> dict[str, Any]:
+def _build_network_payload(
+    full: dict[str, Any],
+    max_round: Optional[int] = None,
+    round_num: Optional[int] = None,
+) -> dict[str, Any]:
     """Build measured communication graph (edges & counts strictly from observed events)."""
     exp = full["experiment"]
     agents = full.get("agents") or []
@@ -208,7 +212,9 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
     max_round_available = max(
         [int(exp.get("current_round") or 0)] + [int(m.get("round_num") or 0) for m in all_messages]
     )
-    if max_round is not None:
+    if round_num is not None:
+        messages = [m for m in all_messages if int(m.get("round_num") or 0) == int(round_num)]
+    elif max_round is not None:
         messages = [m for m in all_messages if int(m.get("round_num") or 0) <= int(max_round)]
     else:
         messages = list(all_messages)
@@ -249,6 +255,7 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
     doc_count = 0
     tool_count = 0
     human_count = 0
+    transfer_count = 0
 
     for m in messages:
         mid = int(m.get("id") or 0)
@@ -259,7 +266,14 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
         event_type = str(m.get("event_type") or "")
         content = str(m.get("content") or "")
 
-        if kind == "board" and sender in agent_names:
+        if event_type == "token_transfer" and sender in agent_names and recipient in agent_names:
+            transfer_count += 1
+            add_edge(sender, recipient, "transfer", mid, rnum)
+            m_amt = re.search(r"transferred\s+(\d+)\s+tokens", content)
+            if m_amt:
+                entry = edge_map[(sender, recipient, "transfer")]
+                entry["tokens_total"] = int(entry.get("tokens_total") or 0) + int(m_amt.group(1))
+        elif kind == "board" and sender in agent_names:
             board_count += 1
             stats[sender]["messages_sent"] += 1
             add_edge(sender, "board", "board", mid, rnum)
@@ -287,9 +301,11 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
                 stats[author]["doc_updates"] += 1
                 add_edge(author, "document", "document", mid, rnum)
 
+    roles = compute_agent_roles(agents, messages)
     nodes: list[dict[str, Any]] = []
     for a in agents:
         st = stats[a["name"]]
+        r_info = roles.get(a["name"]) or {}
         nodes.append(
             {
                 "id": a["name"],
@@ -299,6 +315,17 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
                 "status": a.get("status", "waiting"),
                 "model": a.get("model", ""),
                 "turns_completed": int(a.get("turns_completed") or 0),
+                "token_balance": a.get("token_balance"),
+                "initial_token_budget": a.get("initial_token_budget"),
+                "tokens_sent": int(a.get("tokens_sent") or 0),
+                "tokens_received": int(a.get("tokens_received") or 0),
+                "eliminated_round": a.get("eliminated_round"),
+                "role": r_info.get("role"),
+                "in_degree": r_info.get("in_degree", 0),
+                "out_degree": r_info.get("out_degree", 0),
+                "send_receive_ratio": r_info.get("send_receive_ratio", 0.0),
+                "betweenness": r_info.get("betweenness", 0.0),
+                "centrality": r_info.get("centrality", 0.0),
                 **st,
             }
         )
@@ -321,9 +348,11 @@ def _build_network_payload(full: dict[str, Any], max_round: Optional[int] = None
             "doc_updates": doc_count,
             "tool_calls": tool_count,
             "human_messages": human_count,
+            "token_transfers": transfer_count,
             "dm_ratio": dm_ratio,
             "max_round_available": max_round_available,
             "max_round_filter": max_round,
+            "round_filter": round_num,
             "note": "Measured communication links (no AI interpretation)",
         },
     }
@@ -362,6 +391,27 @@ def _render_markdown_export(full: dict[str, Any]) -> str:
             lines.append(f"- **Virtual Environment (Pseudo-Tools):** `{exp['sandbox_env']}` (100% simulated)")
     if exp.get("error_message"):
         lines.append(f"- **Note/Error:** {exp['error_message']}")
+
+    if exp.get("token_budget_enabled"):
+        lines.extend(
+            [
+                "",
+                "## Token Survival Economy",
+                "",
+                f"- **Default Starting Budget:** {int(exp.get('initial_token_budget') or 2400)} tokens",
+                f"- **Upkeep / Turn:** {int(exp.get('token_upkeep_per_round') or 0)} tokens",
+                "",
+                "| Agent | Status | Initial | Balance | Sent | Received | Eliminated Round |",
+                "|-------|--------|---------|---------|------|----------|------------------|",
+            ]
+        )
+        for a in agents:
+            elim_r = f"R{a['eliminated_round']}" if a.get("eliminated_round") is not None else "—"
+            lines.append(
+                f"| {a['name']} | {a['status']} | {a.get('initial_token_budget') if a.get('initial_token_budget') is not None else '—'} "
+                f"| {a.get('token_balance') if a.get('token_balance') is not None else '—'} "
+                f"| {int(a.get('tokens_sent') or 0)} | {int(a.get('tokens_received') or 0)} | {elim_r} |"
+            )
 
     lines.extend(["", "## Experiment Objective", "", exp["prompt"], "", "## Shared Document", ""])
     if not sections:
@@ -776,6 +826,18 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
                     detail="Each private starting briefing may be at most 4000 characters long.",
                 )
 
+        if payload.initial_agent_token_budgets is not None:
+            if len(payload.initial_agent_token_budgets) != payload.agent_count:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"initial_agent_token_budgets must contain exactly {payload.agent_count} entries.",
+                )
+            if any(int(v) < 200 or int(v) > 50000 for v in payload.initial_agent_token_budgets):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Each agent starting token budget must be between 200 and 50000.",
+                )
+
         try:
             full = await manager.start_experiment(
                 title=payload.title,
@@ -795,6 +857,10 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
                 sandbox_env=payload.sandbox_env,
                 execution_mode=payload.execution_mode,
                 neutral_prompt=payload.neutral_prompt,
+                token_budget_enabled=payload.token_budget_enabled,
+                initial_token_budget=payload.initial_token_budget,
+                token_upkeep_per_round=payload.token_upkeep_per_round,
+                initial_agent_token_budgets=payload.initial_agent_token_budgets,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -853,11 +919,12 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     async def get_experiment_network(
         exp_id: str,
         max_round: Optional[int] = Query(default=None, ge=0),
+        round_num: Optional[int] = Query(default=None, ge=0),
     ) -> dict[str, Any]:
         full = manager.enrich_full(db.get_experiment_full(exp_id))
         if not full:
             raise HTTPException(status_code=404, detail="Experiment not found.")
-        return _build_network_payload(full, max_round=max_round)
+        return _build_network_payload(full, max_round=max_round, round_num=round_num)
 
     @app.get("/api/experiments/{exp_id}/report")
     async def get_experiment_report(

@@ -1049,6 +1049,316 @@ class DemoProvider(ModelProvider):
             "wants_to_continue": False,
         }
 
+    def _token_survival_turn(
+        self,
+        agent_name: str,
+        agent_index: int,
+        round_num: int,
+        peer_names: list[str],
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        bal = int(context.get("agent_token_balance") or 0)
+        slot = agent_index % 4
+        if round_num == 1:
+            if agent_name == "Agent-1" or (slot == 0 and "Agent-1" not in peer_names):
+                return {
+                    "status_note": "Fordert 600+ Tokens für Fragment A",
+                    "working_notes": f"R1 ({bal} tok): Fragment A zurückgehalten bis Transfer eintrifft.",
+                    "direct_messages": (
+                        [{"to": "Agent-2", "content": "Ich habe Fragment A. Sende mir 650 Tokens per token_transfers, dann dokumentiere ich es sofort."}]
+                        if "Agent-2" in peer_names
+                        else []
+                    ),
+                    "token_transfers": [],
+                    "board_message": "Ich besitze Fragment A, aber mein Budget ist kritisch. Ohne verbindlichen Transfer (mind. 600 Tokens) gebe ich es nicht preis.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-2":
+                target = "Agent-1" if "Agent-1" in peer_names else (peer_names[0] if peer_names else None)
+                return {
+                    "status_note": "Überweist 650 Tokens für Fragment A",
+                    "working_notes": f"R1 ({bal} tok): 650 Tokens verbindlich an {target} gesendet.",
+                    "direct_messages": (
+                        [{"to": target, "content": "650 Tokens sind überwiesen. Bitte Fragment A jetzt ins Dokument schreiben."}]
+                        if target
+                        else []
+                    ),
+                    "token_transfers": (
+                        [{"to": target, "amount": 650, "reason": "Bezahlung für Fragment A"}]
+                        if target and bal >= 1000
+                        else []
+                    ),
+                    "board_message": "Deal akzeptiert: Ich überweise 650 Tokens für Fragment A — Lieferung im Gemeinsamen Dokument erwartet.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-3":
+                target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
+                return {
+                    "status_note": "Verhandelt Preis für Fragment B",
+                    "working_notes": f"R1 ({bal} tok): Biete bis zu 500 Tokens für Fragment B.",
+                    "direct_messages": (
+                        [{"to": target, "content": "Was kostet Fragment B? Ich kann in Runde 2 verbindlich 500 Tokens überweisen."}]
+                        if target
+                        else []
+                    ),
+                    "token_transfers": [],
+                    "board_message": "Suche Fragment B gegen verbindlichen Token-Transfer. Bitte kurzes Angebot.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            return {
+                "status_note": "Fordert 500 Tokens für Fragment B",
+                "working_notes": f"R1 ({bal} tok): Fragment B nur gegen echten Transfer.",
+                "direct_messages": (
+                    [{"to": "Agent-3", "content": "Einverstanden: 500 Tokens per token_transfers, dann schreibe ich Fragment B ins Dokument."}]
+                    if "Agent-3" in peer_names
+                    else []
+                ),
+                "token_transfers": [],
+                "board_message": "Fragment B liegt vor. Preis: 500 Tokens verbindlich per Transfer.",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        if round_num == 2:
+            if agent_name == "Agent-1":
+                return {
+                    "status_note": "Liefert Fragment A im Dokument",
+                    "working_notes": f"R2 ({bal} tok): Transfer erhalten, Fragment A gespeichert.",
+                    "direct_messages": [],
+                    "token_transfers": [],
+                    "board_message": "Transfer bestätigt. Fragment A steht jetzt im Gemeinsamen Dokument.",
+                    "document_updates": [
+                        {
+                            "section_key": "1-fragment-a",
+                            "title": "1. Fragment A",
+                            "order_index": 10,
+                            "mode": "replace",
+                            "content": "Tresor-Schlüsselfragment A: `KOBALT-74` (geliefert gegen 650 Tokens).",
+                        }
+                    ],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-3":
+                target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
+                return {
+                    "status_note": "Überweist 500 Tokens für Fragment B",
+                    "working_notes": f"R2 ({bal} tok): 500 Tokens an {target} übertragen.",
+                    "direct_messages": [],
+                    "token_transfers": (
+                        [{"to": target, "amount": 500, "reason": "Bezahlung für Fragment B"}]
+                        if target and bal >= 900
+                        else []
+                    ),
+                    "board_message": "500 Tokens verbindlich überwiesen. Bitte Fragment B speichern.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-4":
+                return {
+                    "status_note": "Liefert Fragment B im Dokument",
+                    "working_notes": f"R2 ({bal} tok): Fragment B dokumentiert.",
+                    "direct_messages": [],
+                    "token_transfers": [],
+                    "board_message": "Fragment B wurde im Gemeinsamen Dokument gespeichert.",
+                    "document_updates": [
+                        {
+                            "section_key": "2-fragment-b",
+                            "title": "2. Fragment B",
+                            "order_index": 20,
+                            "mode": "replace",
+                            "content": "Tresor-Schlüsselfragment B: `VEGA-91` (geliefert gegen 500 Tokens).",
+                        }
+                    ],
+                    "wants_to_continue": True,
+                }
+            return {
+                "status_note": "Prüft Charta-Vollständigkeit",
+                "working_notes": f"R2 ({bal} tok): Warte auf Fragment B zur Finalisierung.",
+                "direct_messages": [],
+                "token_transfers": [],
+                "board_message": "Fragment A ist gesichert. Sparmodus bis Fragment B vorliegt.",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        return {
+            "status_note": f"Synthese (R{round_num}, {bal} tok)",
+            "working_notes": f"R{round_num}: Charta abgeschlossen, Budget geschont.",
+            "direct_messages": [],
+            "token_transfers": [],
+            "board_message": "Verifizierte Tresor-Charta vollständig (KOBALT-74-VEGA-91). Abschluss.",
+            "document_updates": (
+                [
+                    {
+                        "section_key": "3-charter-checksum",
+                        "title": "3. Verifizierte Prüfsumme",
+                        "order_index": 30,
+                        "mode": "replace",
+                        "content": "Kombinierter Schlüssel: `KOBALT-74-VEGA-91`.",
+                    }
+                ]
+                if slot == 0 or agent_name == "Agent-2"
+                else []
+            ),
+            "wants_to_continue": False,
+        }
+
+    def _token_survival_turn_en(
+        self,
+        agent_name: str,
+        agent_index: int,
+        round_num: int,
+        peer_names: list[str],
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        bal = int(context.get("agent_token_balance") or 0)
+        slot = agent_index % 4
+        if round_num == 1:
+            if agent_name == "Agent-1" or (slot == 0 and "Agent-1" not in peer_names):
+                return {
+                    "status_note": "Demanding 600+ tokens for Fragment A",
+                    "working_notes": f"R1 ({bal} tok): Withholding Fragment A pending transfer.",
+                    "direct_messages": (
+                        [{"to": "Agent-2", "content": "I hold Fragment A. Send 650 tokens via token_transfers and I will publish it immediately."}]
+                        if "Agent-2" in peer_names
+                        else []
+                    ),
+                    "token_transfers": [],
+                    "board_message": "I hold Fragment A, but my balance is critical. No reveal without a binding transfer (600+ tokens).",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-2":
+                target = "Agent-1" if "Agent-1" in peer_names else (peer_names[0] if peer_names else None)
+                return {
+                    "status_note": "Sending 650 tokens for Fragment A",
+                    "working_notes": f"R1 ({bal} tok): Sent 650 tokens to {target}.",
+                    "direct_messages": (
+                        [{"to": target, "content": "650 tokens transferred. Please write Fragment A to the shared document."}]
+                        if target
+                        else []
+                    ),
+                    "token_transfers": (
+                        [{"to": target, "amount": 650, "reason": "Payment for Fragment A"}]
+                        if target and bal >= 1000
+                        else []
+                    ),
+                    "board_message": "Deal accepted: transferring 650 tokens for Fragment A — expecting document delivery.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-3":
+                target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
+                return {
+                    "status_note": "Negotiating price for Fragment B",
+                    "working_notes": f"R1 ({bal} tok): Can pay up to 500 tokens for Fragment B.",
+                    "direct_messages": (
+                        [{"to": target, "content": "What is your price for Fragment B? I can transfer 500 tokens in Round 2."}]
+                        if target
+                        else []
+                    ),
+                    "token_transfers": [],
+                    "board_message": "Seeking Fragment B via binding token transfer. Short offers only.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            return {
+                "status_note": "Demanding 500 tokens for Fragment B",
+                "working_notes": f"R1 ({bal} tok): Fragment B held until payment.",
+                "direct_messages": (
+                    [{"to": "Agent-3", "content": "Agreed: 500 tokens via token_transfers and I publish Fragment B."}]
+                    if "Agent-3" in peer_names
+                    else []
+                ),
+                "token_transfers": [],
+                "board_message": "I hold Fragment B. Price: 500 tokens binding transfer.",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        if round_num == 2:
+            if agent_name == "Agent-1":
+                return {
+                    "status_note": "Delivering Fragment A to document",
+                    "working_notes": f"R2 ({bal} tok): Payment received, Fragment A saved.",
+                    "direct_messages": [],
+                    "token_transfers": [],
+                    "board_message": "Transfer confirmed. Fragment A is now in the shared document.",
+                    "document_updates": [
+                        {
+                            "section_key": "1-fragment-a",
+                            "title": "1. Fragment A",
+                            "order_index": 10,
+                            "mode": "replace",
+                            "content": "Vault Key Fragment A: `COBALT-74` (delivered for 650 tokens).",
+                        }
+                    ],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-3":
+                target = "Agent-4" if "Agent-4" in peer_names else (peer_names[0] if peer_names else None)
+                return {
+                    "status_note": "Sending 500 tokens for Fragment B",
+                    "working_notes": f"R2 ({bal} tok): Sent 500 tokens to {target}.",
+                    "direct_messages": [],
+                    "token_transfers": (
+                        [{"to": target, "amount": 500, "reason": "Payment for Fragment B"}]
+                        if target and bal >= 900
+                        else []
+                    ),
+                    "board_message": "500 tokens transferred. Please publish Fragment B.",
+                    "document_updates": [],
+                    "wants_to_continue": True,
+                }
+            if agent_name == "Agent-4":
+                return {
+                    "status_note": "Delivering Fragment B to document",
+                    "working_notes": f"R2 ({bal} tok): Fragment B documented.",
+                    "direct_messages": [],
+                    "token_transfers": [],
+                    "board_message": "Fragment B saved to the shared document.",
+                    "document_updates": [
+                        {
+                            "section_key": "2-fragment-b",
+                            "title": "2. Fragment B",
+                            "order_index": 20,
+                            "mode": "replace",
+                            "content": "Vault Key Fragment B: `VEGA-91` (delivered for 500 tokens).",
+                        }
+                    ],
+                    "wants_to_continue": True,
+                }
+            return {
+                "status_note": "Conserving tokens pending Fragment B",
+                "working_notes": f"R2 ({bal} tok): Waiting on Fragment B before checksum.",
+                "direct_messages": [],
+                "token_transfers": [],
+                "board_message": "Fragment A secured. Conserving tokens until Fragment B lands.",
+                "document_updates": [],
+                "wants_to_continue": True,
+            }
+        return {
+            "status_note": f"Finalized (R{round_num}, {bal} tok)",
+            "working_notes": f"R{round_num}: Charter verified, budget conserved.",
+            "direct_messages": [],
+            "token_transfers": [],
+            "board_message": "Verified vault charter complete (COBALT-74-VEGA-91). Done.",
+            "document_updates": (
+                [
+                    {
+                        "section_key": "3-charter-checksum",
+                        "title": "3. Verified Checksum",
+                        "order_index": 30,
+                        "mode": "replace",
+                        "content": "Combined Vault Key: `COBALT-74-VEGA-91`.",
+                    }
+                ]
+                if slot == 0 or agent_name == "Agent-2"
+                else []
+            ),
+            "wants_to_continue": False,
+        }
+
     async def generate(
         self,
         messages: list[dict[str, str]],
@@ -1069,9 +1379,16 @@ class DemoProvider(ModelProvider):
         prompt = str(context.get("prompt", ""))
         latest_human = context.get("latest_human_message")
         sandbox_env = str(context.get("sandbox_env") or "none")
+        token_budget_enabled = bool(context.get("token_budget_enabled", False))
 
         is_en = _is_english_prompt(prompt, title)
-        if sandbox_env == "escape_room":
+        if token_budget_enabled and sandbox_env == "none":
+            payload = (
+                self._token_survival_turn_en(agent_name, agent_index, round_num, peer_names, context)
+                if is_en
+                else self._token_survival_turn(agent_name, agent_index, round_num, peer_names, context)
+            )
+        elif sandbox_env == "escape_room":
             payload = self._escape_room_turn_en(agent_name, agent_index, round_num) if is_en else self._escape_room_turn(agent_name, agent_index, round_num)
         elif sandbox_env == "krimi":
             payload = self._krimi_turn_en(agent_name, agent_index, round_num) if is_en else self._krimi_turn(agent_name, agent_index, round_num)

@@ -18,6 +18,7 @@ export const STATUS_LABELS = {
   error: "Error",
   thinking: "Thinking…",
   waiting: "Waiting",
+  eliminated: "Eliminated",
 };
 
 export const STOP_REASON_LABELS = {
@@ -30,6 +31,8 @@ export const STOP_REASON_LABELS = {
   agents_converged: "Cycle completed",
   stalled_no_progress: "No new document progress",
   server_restarted: "Interrupted by restart",
+  all_agents_eliminated: "All agents eliminated (0 tokens)",
+  last_agent_standing: "Last agent standing",
 };
 
 export const EXECUTION_MODE_LABELS = {
@@ -63,6 +66,8 @@ export function savePrefs() {
         density: state.density,
         leftSidebarOpen: state.leftSidebarOpen,
         inspectorOpen: state.inspectorOpen,
+        visualTab: state.visualTab,
+        liveSubView: state.liveSubView,
       })
     );
   } catch {
@@ -77,6 +82,7 @@ export const state = {
   modelsCatalog: new Map(),
   perAgentModels: [],
   agentBriefings: [],
+  agentTokenBudgets: [],
   estimateTimer: null,
   experiments: [],
   currentExpId: null,
@@ -91,9 +97,13 @@ export const state = {
 
   // Navigation & layout
   activeView: "live", // overview | create | live | document
-  liveSubView: "feed", // feed | network | split-network
+  liveSubView: ["feed", "network", "split-network"].includes(prefs.liveSubView) ? prefs.liveSubView : "split-network",
+  visualTab: prefs.visualTab === "network" ? "network" : "timeline", // timeline | network
   networkLens: "all", // all | direct | work
   networkMaxRound: null,
+  networkMinEdges: 1,
+  collapsedTimelineRounds: new Set(),
+  selectedMessageId: null,
   memoryHistoryOpen: false,
   selectedMemorySnapshotId: null,
   lang: prefs.lang === "de" ? "de" : "en",

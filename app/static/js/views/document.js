@@ -62,6 +62,8 @@ export async function loadAndRenderReport() {
   const dmPairs = report.top_dm_pairs || [];
   const rounds = report.rounds_breakdown || [];
   const docSum = report.document_summary || {};
+  const tokEcon = report.token_economy || {};
+  const hasTokenEcon = Boolean(tokEcon.enabled);
   const isRunning = Boolean(state.currentExp && state.currentExp.status === "running");
   const isAnalyzing = analysisLoadingExpId === reqExpId;
 
@@ -129,6 +131,41 @@ export async function loadAndRenderReport() {
       ? `${t("rep.sourceLlm")} · ${shortModelName(ai.evaluator_model || "")} · ${formatCost(ai.cost_usd || 0)}`
       : `${t("rep.sourceHeuristic")} · $0.00`;
 
+    const highlightsList = (ai.highlights || []).map((h) => String(h || "").trim()).filter(Boolean);
+    const highlightsHtml = highlightsList.length
+      ? `
+        <div class="analysis-highlights mt-3">
+          <h3>${escapeHtml(t("rep.atAGlance"))}</h3>
+          <ul class="analysis-list">${highlightsList.map((h) => `<li>${escapeHtml(h)}</li>`).join("")}</ul>
+        </div>
+      `
+      : "";
+    const storyList = (ai.story || []).filter((ch) => ch && (ch.title || ch.summary));
+    const storyHtml = storyList.length
+      ? `
+        <div class="analysis-sub story-section mt-3">
+          <h3>${escapeHtml(t("rep.storyTitle"))}</h3>
+          <ol class="story-timeline">
+            ${storyList
+              .map(
+                (ch, idx) => `
+                  <li class="story-chapter">
+                    <span class="story-num mono">${idx + 1}</span>
+                    <div class="story-body">
+                      <div class="story-head">
+                        ${ch.rounds ? `<span class="story-rounds mono">${escapeHtml(ch.rounds)}</span>` : ""}
+                        <strong class="story-title">${escapeHtml(ch.title || "")}</strong>
+                      </div>
+                      <p class="story-summary">${escapeHtml(ch.summary || "")}${renderEvidenceChips(ch.evidence_ids)}</p>
+                    </div>
+                  </li>
+                `
+              )
+              .join("")}
+          </ol>
+        </div>
+      `
+      : "";
     const workedHtml = (ai.what_worked || [])
       .map((item) => `<li>${escapeHtml(item.point || "")}${renderEvidenceChips(item.evidence_ids)}</li>`)
       .join("");
@@ -179,6 +216,8 @@ export async function loadAndRenderReport() {
       </div>
       <p class="analysis-verdict-text">${escapeHtml(ai.goal_verdict)}</p>
       ${fallbackHtml}
+      ${highlightsHtml}
+      ${storyHtml}
       <div class="analysis-split mt-3">
         <div class="analysis-col analysis-col-ok">
           <h3>${escapeHtml(t("rep.whatWorked"))}</h3>
@@ -228,6 +267,32 @@ export async function loadAndRenderReport() {
   `;
 
   // Measured diagnostics strip
+  const economyCardHtml = hasTokenEcon
+    ? `
+      <div class="surface-block mt-3">
+        <h2>${icon("zap", 15)} ${escapeHtml(t("rep.tokenEconomyTitle"))} <span class="cat-badge cat-measured">${escapeHtml(t("rep.catMeasured"))}</span></h2>
+        <div class="kpi-grid report-kpis">
+          <div class="kpi-card"><span class="kpi-label">${escapeHtml(t("rep.survivors"))}</span><span class="kpi-value mono accent-ok">${Number(tokEcon.survivors_count || 0)}</span></div>
+          <div class="kpi-card"><span class="kpi-label">${escapeHtml(t("rep.eliminated"))}</span><span class="kpi-value mono ${Number(tokEcon.eliminated_count || 0) > 0 ? "accent-danger" : ""}">${Number(tokEcon.eliminated_count || 0)}</span></div>
+          <div class="kpi-card"><span class="kpi-label">${escapeHtml(t("rep.transferVolume"))}</span><span class="kpi-value mono">${Number(tokEcon.total_transferred || 0)} (${Number(tokEcon.transfer_count || 0)}×)</span></div>
+          <div class="kpi-card"><span class="kpi-label">${escapeHtml(t("rep.gini"))}</span><span class="kpi-value mono">${Number(tokEcon.gini_coefficient || 0).toFixed(3)}</span></div>
+        </div>
+        <div class="dm-pairs-wrap mt-2">
+          ${
+            (tokEcon.transfers || []).length
+              ? (tokEcon.transfers || [])
+                  .map(
+                    (tr) =>
+                      `<button class="dm-pair-chip evidence-chip mono" type="button" data-report-jump="${escapeHtml(tr.message_id)}">R${Number(tr.round_num || 0)}: ${escapeHtml(tr.sender)} → ${escapeHtml(tr.recipient)} (${Number(tr.amount || 0)} tok)</button>`
+                  )
+                  .join("")
+              : `<p class="muted-text">${escapeHtml(t("rep.noTransfers"))}</p>`
+          }
+        </div>
+      </div>
+    `
+    : "";
+
   const diagHtml = diagnostics.length
     ? `
       <div class="surface-block mt-3">
@@ -324,6 +389,7 @@ export async function loadAndRenderReport() {
           <td class="mono num"><span class="badge-add">+${a.memory_added}</span> / <span class="badge-rem">−${a.memory_removed}</span></td>
           <td class="mono num">${Math.round((a.repetition_rate || 0) * 100)}%</td>
           <td class="mono num">${a.avg_latency_ms} ms</td>
+          ${hasTokenEcon ? `<td class="mono num">${a.token_balance != null ? `${a.token_balance}/${a.initial_token_budget ?? a.token_balance}` : "—"}</td>` : ""}
           <td class="mono num">${formatCost(a.cost_usd)}</td>
         </tr>
       `
@@ -345,6 +411,7 @@ export async function loadAndRenderReport() {
   container.innerHTML = `
     ${goalCardHtml}
     ${analysisCardHtml}
+    ${economyCardHtml}
     ${diagHtml}
 
     <div class="kpi-grid report-kpis mt-3">
@@ -401,6 +468,7 @@ export async function loadAndRenderReport() {
               <th class="num">${escapeHtml(t("rep.colMemory"))}</th>
               <th class="num">${escapeHtml(t("rep.colRepeat"))}</th>
               <th class="num">${escapeHtml(t("rep.colLatency"))}</th>
+              ${hasTokenEcon ? `<th class="num">${escapeHtml(t("rep.colTokens"))}</th>` : ""}
               <th class="num">${escapeHtml(t("rep.colCost"))}</th>
             </tr>
           </thead>

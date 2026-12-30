@@ -7,6 +7,7 @@ import {
   clearNetworkAnimations,
   renderNetwork,
 } from "./components/network.js";
+import { bindTimelineEvents, highlightTimelineMessage, renderTimeline } from "./components/timeline.js";
 import { applyStaticTranslations, t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { $, savePrefs, state } from "./state.js";
@@ -27,6 +28,7 @@ import {
   renderSSEStatus,
   renderTelemetry,
   restoreComposerForCurrentExp,
+  selectMessageInFeed,
   updateRuntimeClock,
   updateSingleAgentCard,
 } from "./views/live.js";
@@ -64,19 +66,55 @@ function applyLayoutState() {
   const center = $("live-center");
   if (center) {
     center.classList.remove("mode-feed", "mode-network", "mode-split-network");
-    center.classList.add(`mode-${state.liveSubView || "feed"}`);
+    center.classList.add(`mode-${state.liveSubView || "split-network"}`);
   }
   document.querySelectorAll("[data-live-subview]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.liveSubview === state.liveSubView);
   });
+  document.querySelectorAll("[data-visual-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.visualTab === state.visualTab);
+  });
+  const isTimeline = state.visualTab === "timeline";
+  const tlWrap = $("timeline-canvas-wrap");
+  const netWrap = $("network-canvas-wrap");
+  const tlLeg = $("timeline-legend");
+  const netLeg = $("network-legend");
+  const lensGrp = $("network-lens-group");
+  const replayBtn = $("btn-network-replay");
+  const minEdgesWrap = $("network-min-edges-wrap");
+  if (tlWrap) tlWrap.classList.toggle("hidden", !isTimeline);
+  if (netWrap) netWrap.classList.toggle("hidden", isTimeline);
+  if (tlLeg) tlLeg.classList.toggle("hidden", !isTimeline);
+  if (netLeg) netLeg.classList.toggle("hidden", isTimeline);
+  if (lensGrp) lensGrp.classList.toggle("hidden", isTimeline);
+  if (replayBtn) replayBtn.classList.toggle("hidden", isTimeline);
+  if (minEdgesWrap) minEdgesWrap.classList.toggle("hidden", isTimeline);
+}
+
+function renderActiveVisual() {
+  if (state.visualTab === "network") {
+    renderNetwork();
+  } else {
+    renderTimeline();
+  }
+}
+
+function setVisualTab(tab) {
+  state.visualTab = tab === "network" ? "network" : "timeline";
+  savePrefs();
+  applyLayoutState();
+  if (state.liveSubView !== "feed") {
+    renderActiveVisual();
+  }
 }
 
 function setLiveSubView(subView) {
   const valid = ["feed", "network", "split-network"];
-  state.liveSubView = valid.includes(subView) ? subView : "feed";
+  state.liveSubView = valid.includes(subView) ? subView : "split-network";
+  savePrefs();
   applyLayoutState();
   if (state.liveSubView !== "feed") {
-    renderNetwork();
+    renderActiveVisual();
   }
 }
 
@@ -96,7 +134,7 @@ function setView(viewName) {
   if (target === "live") {
     renderSplitDocument();
     renderInspector();
-    if (state.liveSubView !== "feed") renderNetwork();
+    if (state.liveSubView !== "feed") renderActiveVisual();
   }
 }
 
@@ -116,6 +154,9 @@ function applySnapshot(snapshot) {
     state.selectedMemorySnapshotId = null;
     state.memoryHistoryOpen = false;
     state.networkMaxRound = null;
+    state.networkMinEdges = 1;
+    state.collapsedTimelineRounds = new Set();
+    state.selectedMessageId = null;
     state.feedAgentFilter = "";
     state.feedFilter = "all";
     document.querySelectorAll("[data-feed-filter]").forEach((btn) => {
@@ -137,7 +178,7 @@ function applySnapshot(snapshot) {
   renderDocumentView();
   renderInspector();
   renderOverview();
-  if (state.liveSubView !== "feed") renderNetwork();
+  if (state.liveSubView !== "feed") renderActiveVisual();
 }
 
 const sse = new SSEManager({
@@ -152,7 +193,7 @@ const sse = new SSEManager({
     refreshAgentSelectionHighlight();
     if (state.inspectorTarget && state.inspectorTarget.type === "experiment") renderInspector();
     if (state.activeView === "overview") renderOverview();
-    if (state.liveSubView !== "feed") renderNetwork();
+    if (state.liveSubView !== "feed") renderActiveVisual();
   },
   onAgent: (agent) => {
     state.agents.set(agent.name, agent);
@@ -160,21 +201,19 @@ const sse = new SSEManager({
     if (state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === agent.name) {
       renderInspector();
     }
-    if (state.liveSubView !== "feed") renderNetwork();
+    if (state.liveSubView !== "feed") renderActiveVisual();
   },
   onMessage: (msg) => {
     if (!state.messages.some((m) => m.id === msg.id)) {
       state.messages.push(msg);
       appendMessageToFeed(msg);
-      if (msg.sender && state.agents.has(msg.sender)) {
-        updateSingleAgentCard(state.agents.get(msg.sender));
-      }
+      renderAgents();
       if (state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === msg.sender) {
         renderInspector();
       }
       if (state.liveSubView !== "feed") {
-        renderNetwork();
-        animateMessagePulse(msg);
+        renderActiveVisual();
+        if (state.visualTab === "network") animateMessagePulse(msg);
       }
     }
   },
@@ -187,7 +226,7 @@ const sse = new SSEManager({
     state.documentSections = payload.sections || [];
     renderSplitDocument();
     renderDocumentView();
-    if (state.liveSubView !== "feed") renderNetwork();
+    if (state.liveSubView !== "feed") renderActiveVisual();
   },
   onMemorySnapshot: (snap) => {
     if (!state.memorySnapshots.some((s) => s.id === snap.id)) {
@@ -195,6 +234,9 @@ const sse = new SSEManager({
     }
     if (state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === snap.agent_name) {
       renderInspector();
+    }
+    if (state.liveSubView !== "feed" && state.visualTab === "timeline") {
+      renderTimeline();
     }
   },
   onReportReady: (payload) => {
@@ -326,7 +368,7 @@ function bindGlobalEvents() {
       renderMessagesFull();
       renderInspector();
       renderDocumentView();
-      if (state.liveSubView !== "feed") renderNetwork();
+      if (state.liveSubView !== "feed") renderActiveVisual();
     });
   }
 
@@ -427,6 +469,9 @@ async function init() {
       state.focusMode = !state.focusMode;
       applyLayoutState();
     },
+    onAgentSelectionChanged: () => {
+      if (state.liveSubView !== "feed") renderActiveVisual();
+    },
   });
   bindInspectorEvents({
     onQuoteMessage: (msg) => {
@@ -449,18 +494,25 @@ async function init() {
     },
     onJumpToMessage: (msgId) => {
       if (state.liveSubView === "network") setLiveSubView("split-network");
-      jumpToMessage(msgId);
+      selectMessageInFeed(msgId);
+      highlightTimelineMessage(msgId);
     },
     onStepAgent: (agentName) => doStep("turn", agentName),
   });
   bindNetworkEvents({
     onSelectNode: (agentName) => {
-      state.inspectorTarget = { type: "agent", id: agentName };
-      state.selectedMemorySnapshotId = null;
-      if (!state.inspectorOpen) {
-        state.inspectorOpen = true;
-        savePrefs();
-        applyLayoutState();
+      const already =
+        state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === agentName;
+      if (already) {
+        state.inspectorTarget = { type: "experiment", id: state.currentExpId };
+      } else {
+        state.inspectorTarget = { type: "agent", id: agentName };
+        state.selectedMemorySnapshotId = null;
+        if (!state.inspectorOpen) {
+          state.inspectorOpen = true;
+          savePrefs();
+          applyLayoutState();
+        }
       }
       refreshAgentSelectionHighlight();
       renderInspector();
@@ -476,6 +528,67 @@ async function init() {
       renderInspector();
       renderNetwork();
     },
+    onRoundChange: () => {
+      renderAgents();
+      renderActiveVisual();
+      renderInspector();
+    },
+  });
+  bindTimelineEvents({
+    onSelectMessage: (msg) => {
+      state.selectedMessageId = msg.id;
+      state.inspectorTarget = {
+        type: msg.kind === "system" && msg.sender === "Tool" ? "tool" : "message",
+        id: msg.id,
+      };
+      if (!state.inspectorOpen) {
+        state.inspectorOpen = true;
+        savePrefs();
+        applyLayoutState();
+      }
+      selectMessageInFeed(msg.id);
+      highlightTimelineMessage(msg.id);
+      renderInspector();
+    },
+    onSelectAgent: (agentName) => {
+      const already =
+        state.inspectorTarget && state.inspectorTarget.type === "agent" && state.inspectorTarget.id === agentName;
+      if (already) {
+        state.inspectorTarget = { type: "experiment", id: state.currentExpId };
+      } else {
+        state.inspectorTarget = { type: "agent", id: agentName };
+        state.selectedMemorySnapshotId = null;
+        if (!state.inspectorOpen) {
+          state.inspectorOpen = true;
+          savePrefs();
+          applyLayoutState();
+        }
+      }
+      refreshAgentSelectionHighlight();
+      renderInspector();
+      renderTimeline();
+    },
+    onClearFocus: () => {
+      state.inspectorTarget = { type: "experiment", id: state.currentExpId };
+      refreshAgentSelectionHighlight();
+      renderInspector();
+      renderActiveVisual();
+    },
+    onSelectMemory: (agentName, snapId) => {
+      state.inspectorTarget = { type: "agent", id: agentName };
+      state.selectedMemorySnapshotId = snapId;
+      state.memoryHistoryOpen = true;
+      if (!state.inspectorOpen) {
+        state.inspectorOpen = true;
+        savePrefs();
+        applyLayoutState();
+      }
+      refreshAgentSelectionHighlight();
+      renderInspector();
+    },
+  });
+  document.querySelectorAll("[data-visual-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => setVisualTab(btn.dataset.visualTab));
   });
   document.querySelectorAll("[data-live-subview]").forEach((btn) => {
     btn.addEventListener("click", () => setLiveSubView(btn.dataset.liveSubview));
@@ -484,7 +597,10 @@ async function init() {
     onJumpToMessage: (msgId) => {
       setView("live");
       if (state.liveSubView === "network") setLiveSubView("split-network");
-      window.setTimeout(() => jumpToMessage(msgId), 60);
+      window.setTimeout(() => {
+        selectMessageInFeed(msgId);
+        highlightTimelineMessage(msgId);
+      }, 60);
     },
   });
 

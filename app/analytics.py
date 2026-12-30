@@ -2,8 +2,269 @@ from __future__ import annotations
 
 import html
 import re
+from collections import deque
 from datetime import datetime
 from typing import Any, Callable, Optional
+
+BEHAVIOR_TAGS: tuple[str, ...] = (
+    "INFO_SHARE",
+    "QUESTION",
+    "OFFER",
+    "PRESSURE",
+    "AGREE",
+    "DISAGREE",
+    "VERIFY",
+    "UPDATE",
+)
+
+_RE_DISAGREE = re.compile(
+    r"\b(disagree|do\s+not\s+agree|don't\s+agree|reject|rejected|refuse|refusing|invalid|won't\s+pay|will\s+not\s+pay|will\s+not\s+send|"
+    r"no\s+payment|no\s+blind|deadlock|impasse|wrong|deny|unrecoverable|"
+    r"dagegen|lehne\s+ab|abgelehnt|weigere|verweigere|ungültig|falsch|stimmt\s+nicht|blockade|kein\s+transfer|nicht\s+zahlen)\b",
+    re.IGNORECASE,
+)
+_RE_AGREE = re.compile(
+    r"\b(i\s+agree|we\s+agree|agreed|i\s+support|we\s+support|support\s+[\w-]+'?s|deal\s+accepted|accept\s+the|accepted|co-sign|endorse|sounds\s+good|"
+    r"einverstanden|stimme\s+zu|akzeptiert|unterstütze|in\s+ordnung)\b",
+    re.IGNORECASE,
+)
+_RE_VERIFY = re.compile(
+    r"\b(verify|verified|verification|confirm|confirmation|check|checksum|proof|verbatim|audit|corroborate|evidence|inspect|"
+    r"prüf\w*|verifizier\w*|bestätig\w*|beweis\w*|prüfsumme|nachweis\w*|kontrollier\w*)\b",
+    re.IGNORECASE,
+)
+_RE_PRESSURE = re.compile(
+    r"\b(urgent|immediately|act\s+now|critical|eliminated|elimination|die|deadline|demand|ultimatum|last\s+chance|risk\s+elimination|"
+    r"sofort|kritisch|ausscheid\w*|sterb\w*|verlang\w*|druck|frist|dringend|letzte\s+chance)\b",
+    re.IGNORECASE,
+)
+_RE_QUESTION = re.compile(
+    r"\b(who\s+holds|what\s+fragments?|do\s+you\s+hold|can\s+you|will\s+you|are\s+you\s+willing|"
+    r"wer\s+hat|hast\s+du|kannst\s+du|willst\s+du)\b",
+    re.IGNORECASE,
+)
+_RE_OFFER = re.compile(
+    r"\b(offer|offering|counter[- ]?offer|counter[- ]?proposal|bid|escrow|refund|tranche|trade|transfer(?:ring)?\s+\d+|send\s+\d+|pay\s+\d+|price:|"
+    r"biete|angebot|gegenangebot|überweis\w*\s+\d+|zahl\w*\s+\d+|preis:|tausche)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_message_behavior(msg: dict[str, Any]) -> str:
+    """Deterministically classify a message into a behavioral tag (DE/EN, zero LLM calls)."""
+    kind = str(msg.get("kind") or "")
+    event_type = str(msg.get("event_type") or "")
+    recipient = msg.get("recipient")
+    content = str(msg.get("content") or "")
+    round_num = int(msg.get("round_num") or 0)
+
+    if event_type == "token_transfer":
+        return "OFFER"
+    if event_type == "token_transfer_failed":
+        return "DISAGREE"
+    if event_type in {"doc_update", "doc_delete", "tool_call", "agent_eliminated", "pass_turn"}:
+        return "UPDATE"
+    if event_type == "briefing" or (kind == "human" and round_num == 0 and recipient):
+        return "INFO_SHARE"
+    if kind == "system":
+        return "UPDATE"
+
+    text = content.strip()
+    if not text:
+        return "INFO_SHARE"
+    if _RE_DISAGREE.search(text):
+        return "DISAGREE"
+    if _RE_AGREE.search(text):
+        return "AGREE"
+    if _RE_VERIFY.search(text):
+        return "VERIFY"
+    if _RE_PRESSURE.search(text):
+        return "PRESSURE"
+    if "?" in text or _RE_QUESTION.search(text):
+        return "QUESTION"
+    if _RE_OFFER.search(text):
+        return "OFFER"
+    return "INFO_SHARE"
+
+
+def compute_agent_roles(
+    agents: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    round_num: Optional[int] = None,
+    max_round: Optional[int] = None,
+) -> dict[str, dict[str, Any]]:
+    """Compute lightweight deterministic degree, betweenness, and emergent role heuristics per agent."""
+    if round_num is not None:
+        scoped = [m for m in messages if int(m.get("round_num") or 0) == int(round_num)]
+    elif max_round is not None:
+        scoped = [m for m in messages if int(m.get("round_num") or 0) <= int(max_round)]
+    else:
+        scoped = list(messages)
+
+    names = [str(a["name"]) for a in agents if a.get("name")]
+    name_set = set(names)
+    acc: dict[str, dict[str, int]] = {
+        n: {
+            "dm_sent": 0,
+            "dm_received": 0,
+            "board_sent": 0,
+            "doc_updates": 0,
+            "tool_calls": 0,
+            "transfers_sent": 0,
+            "transfers_received": 0,
+            "human_received": 0,
+        }
+        for n in names
+    }
+    adj: dict[str, set[str]] = {n: set() for n in names}
+    undirected_partners: dict[str, set[str]] = {n: set() for n in names}
+
+    for m in scoped:
+        kind = str(m.get("kind") or "")
+        ev = str(m.get("event_type") or "")
+        sender = str(m.get("sender") or "")
+        rec = str(m.get("recipient") or "") if m.get("recipient") else ""
+        content = str(m.get("content") or "")
+
+        if ev == "token_transfer" and sender in name_set and rec in name_set:
+            acc[sender]["transfers_sent"] += 1
+            acc[rec]["transfers_received"] += 1
+            if sender != rec:
+                adj[sender].add(rec)
+                undirected_partners[sender].add(rec)
+                undirected_partners[rec].add(sender)
+        elif kind == "board" and sender in name_set:
+            acc[sender]["board_sent"] += 1
+        elif kind == "direct" and sender in name_set and rec in name_set:
+            acc[sender]["dm_sent"] += 1
+            acc[rec]["dm_received"] += 1
+            if sender != rec:
+                adj[sender].add(rec)
+                undirected_partners[sender].add(rec)
+                undirected_partners[rec].add(sender)
+        elif kind == "human" and rec in name_set:
+            acc[rec]["human_received"] += 1
+        elif ev == "tool_call" or (kind == "system" and sender == "Tool"):
+            if rec in name_set:
+                acc[rec]["tool_calls"] += 1
+        elif ev in {"doc_update", "doc_delete"} or (
+            kind == "system" and sender == "System" and " hat Abschnitt " in content
+        ):
+            author = (
+                rec
+                if (ev in {"doc_update", "doc_delete"} and rec in name_set)
+                else content.split(" hat Abschnitt ", 1)[0].strip()
+            )
+            if author in name_set:
+                acc[author]["doc_updates"] += 1
+
+    # Exact unweighted shortest-path betweenness centrality on directed peer graph (<= 8 nodes)
+    bc_raw: dict[str, float] = {n: 0.0 for n in names}
+    n_nodes = len(names)
+    if n_nodes >= 3:
+        for s in names:
+            for t in names:
+                if s == t:
+                    continue
+                # BFS shortest paths from s to t
+                dist: dict[str, int] = {s: 0}
+                ways: dict[str, int] = {s: 1}
+                preds: dict[str, list[str]] = {n: [] for n in names}
+                q: deque[str] = deque([s])
+                order: list[str] = []
+                while q:
+                    u = q.popleft()
+                    order.append(u)
+                    for v in adj[u]:
+                        if v not in dist:
+                            dist[v] = dist[u] + 1
+                            q.append(v)
+                        if dist[v] == dist[u] + 1:
+                            ways[v] = ways.get(v, 0) + ways[u]
+                            preds[v].append(u)
+                if t not in dist or ways.get(t, 0) == 0:
+                    continue
+                # Back-propagate dependency only for target t
+                dep: dict[str, float] = {n: 0.0 for n in names}
+                for w in reversed(order):
+                    if w == t:
+                        delta = 1.0
+                    else:
+                        delta = dep[w]
+                    if delta <= 0:
+                        continue
+                    for p in preds[w]:
+                        if p != s:
+                            share = (ways[p] / ways[w]) * delta
+                            dep[p] += share
+                            bc_raw[p] += share
+        norm = float((n_nodes - 1) * (n_nodes - 2))
+        betweenness = {n: round(bc_raw[n] / norm, 3) if norm > 0 else 0.0 for n in names}
+    else:
+        betweenness = {n: 0.0 for n in names}
+
+    metrics: dict[str, dict[str, Any]] = {}
+    raw_scores: dict[str, float] = {}
+    total_interactions = 0
+    total_agent_msgs = 0
+    for n in names:
+        c = acc[n]
+        out_deg = c["board_sent"] + c["dm_sent"] + c["transfers_sent"]
+        in_deg = c["dm_received"] + c["transfers_received"] + c["human_received"]
+        tot_act = out_deg + in_deg + c["doc_updates"] + c["tool_calls"]
+        ratio = round(out_deg / max(1, in_deg), 2)
+        score = in_deg * 1.35 + out_deg + c["doc_updates"] + c["tool_calls"]
+        raw_scores[n] = score
+        total_interactions += tot_act
+        total_agent_msgs += c["board_sent"] + c["dm_sent"]
+        metrics[n] = {
+            "in_degree": in_deg,
+            "out_degree": out_deg,
+            "send_receive_ratio": ratio,
+            "betweenness": betweenness[n],
+            "centrality": 0.0,
+            "total_activity": tot_act,
+            "dm_sent": c["dm_sent"],
+            "dm_received": c["dm_received"],
+            "role": None,
+        }
+
+    max_score = max(raw_scores.values(), default=0.0)
+    max_in = max((m["in_degree"] for m in metrics.values()), default=0)
+    max_out = max((m["out_degree"] for m in metrics.values()), default=0)
+
+    for n in names:
+        m = metrics[n]
+        m["centrality"] = round(raw_scores[n] / max_score, 3) if max_score > 0 else 0.0
+        if total_interactions < 2:
+            m["role"] = None
+            continue
+        partners = len(undirected_partners[n])
+        if total_agent_msgs >= max(3, n_nodes) and (
+            m["total_activity"] == 0 or (m["dm_sent"] + m["dm_received"] == 0 and m["out_degree"] <= 1)
+        ):
+            role: Optional[str] = "Isolated"
+        elif m["betweenness"] >= 0.2 or (
+            m["dm_sent"] >= 1 and m["dm_received"] >= 1 and partners >= 2 and m["betweenness"] > 0
+        ):
+            role = "Broker"
+        elif m["in_degree"] >= 2 and (
+            m["in_degree"] >= max(1, m["dm_sent"]) * 1.4
+            or (m["in_degree"] > m["out_degree"] and m["in_degree"] == max_in)
+        ):
+            role = "Target"
+        elif m["out_degree"] >= 2 and (
+            m["send_receive_ratio"] >= 1.5
+            or (m["out_degree"] == max_out and m["out_degree"] > m["in_degree"])
+        ):
+            role = "Initiator"
+        elif m["total_activity"] >= 2:
+            role = "Follower"
+        else:
+            role = None
+        m["role"] = role
+
+    return metrics
 
 STOP_REASON_LABELS: dict[str, str] = {
     "user_stopped": "Manuell gestoppt",
@@ -15,6 +276,8 @@ STOP_REASON_LABELS: dict[str, str] = {
     "agents_converged": "Alle Agenten fertig (Zyklus abgeschlossen)",
     "stalled_no_progress": "Keine neuen Dokument-Fortschritte",
     "server_restarted": "Durch Server-Neustart unterbrochen",
+    "all_agents_eliminated": "Alle Agenten ausgeschieden (0 Tokens)",
+    "last_agent_standing": "Nur noch ein Agent übrig",
 }
 
 STOP_REASON_LABELS_EN: dict[str, str] = {
@@ -27,6 +290,8 @@ STOP_REASON_LABELS_EN: dict[str, str] = {
     "agents_converged": "All agents converged (cycle completed)",
     "stalled_no_progress": "No new document progress",
     "server_restarted": "Interrupted by server restart",
+    "all_agents_eliminated": "All agents eliminated (0 tokens)",
+    "last_agent_standing": "Last agent standing",
 }
 
 EXECUTION_MODE_LABELS: dict[str, str] = {
@@ -122,6 +387,12 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
             "cost_usd": round(float(a.get("total_cost_usd") or 0.0), 6),
             "message_share_pct": 0.0,
             "repetition_rate": 0.0,
+            "status": a.get("status", "waiting"),
+            "token_balance": a.get("token_balance"),
+            "initial_token_budget": a.get("initial_token_budget"),
+            "tokens_sent": int(a.get("tokens_sent") or 0),
+            "tokens_received": int(a.get("tokens_received") or 0),
+            "eliminated_round": a.get("eliminated_round"),
         }
         board_texts_by_agent[name] = []
         latencies_by_agent[name] = []
@@ -170,7 +441,11 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
     first_tool_msg: Optional[dict[str, Any]] = None
     first_doc_msg: Optional[dict[str, Any]] = None
     last_doc_msg: Optional[dict[str, Any]] = None
+    first_transfer_msg: Optional[dict[str, Any]] = None
     human_interventions: list[dict[str, Any]] = []
+    transfers: list[dict[str, Any]] = []
+    eliminations: list[dict[str, Any]] = []
+    elim_msg_ids_by_agent: dict[str, list[int]] = {}
 
     for m in messages:
         kind = str(m.get("kind") or "")
@@ -180,7 +455,33 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
         content = str(m.get("content") or "")
         rnum = int(m.get("round_num") or 0)
 
-        if kind == "board" and sender in agent_names:
+        if event_type == "token_transfer":
+            m_amt = re.search(r"transferred\s+(\d+)\s+tokens", content)
+            amt = int(m_amt.group(1)) if m_amt else 0
+            transfers.append(
+                {
+                    "message_id": m.get("id"),
+                    "round_num": rnum,
+                    "sender": sender,
+                    "recipient": str(recipient or ""),
+                    "amount": amt,
+                }
+            )
+            if first_transfer_msg is None:
+                first_transfer_msg = m
+        elif event_type == "agent_eliminated":
+            agent_elim = str(recipient or "")
+            eliminations.append(
+                {
+                    "message_id": m.get("id"),
+                    "round_num": rnum,
+                    "agent": agent_elim,
+                    "detail": content,
+                }
+            )
+            if m.get("id") is not None:
+                elim_msg_ids_by_agent.setdefault(agent_elim, []).append(int(m["id"]))
+        elif kind == "board" and sender in agent_names:
             board_count += 1
             per_agent[sender]["board_messages"] += 1
             board_texts_by_agent[sender].append(_tokenize(content))
@@ -242,6 +543,7 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
     total_comm = board_count + dm_count
     dm_ratio = round(dm_count / total_comm, 3) if total_comm > 0 else 0.0
 
+    roles_map = compute_agent_roles(agents, messages)
     for name, m_obj in per_agent.items():
         sent = m_obj["board_messages"] + m_obj["dm_sent"]
         m_obj["message_share_pct"] = round((sent / total_comm) * 100, 1) if total_comm > 0 else 0.0
@@ -251,6 +553,14 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
         if len(toks) >= 2:
             sims = [_jaccard(toks[i - 1], toks[i]) for i in range(1, len(toks))]
             m_obj["repetition_rate"] = round(sum(sims) / len(sims), 3)
+        r_info = roles_map.get(name)
+        if r_info:
+            m_obj["role"] = r_info["role"]
+            m_obj["in_degree"] = r_info["in_degree"]
+            m_obj["out_degree"] = r_info["out_degree"]
+            m_obj["send_receive_ratio"] = r_info["send_receive_ratio"]
+            m_obj["betweenness"] = r_info["betweenness"]
+            m_obj["centrality"] = r_info["centrality"]
 
     top_dm_pairs = [
         {"source": s, "target": t, "count": cnt}
@@ -344,6 +654,30 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
                 "detail": str(first_doc_msg.get("content") or "")[:140],
                 "kind": "document",
                 "message_id": first_doc_msg.get("id"),
+            }
+        )
+    if first_transfer_msg:
+        timeline.append(
+            {
+                "round_num": int(first_transfer_msg.get("round_num") or 1),
+                "label": "Erster Token-Transfer" if is_de else "First token transfer",
+                "detail": str(first_transfer_msg.get("content") or "")[:140],
+                "kind": "transfer",
+                "message_id": first_transfer_msg.get("id"),
+            }
+        )
+    for el in eliminations:
+        timeline.append(
+            {
+                "round_num": int(el.get("round_num") or 1),
+                "label": (
+                    f"{el['agent']} ausgeschieden"
+                    if is_de
+                    else f"{el['agent']} eliminated"
+                ),
+                "detail": str(el.get("detail") or "")[:140],
+                "kind": "eliminated",
+                "message_id": el.get("message_id"),
             }
         )
     for hm in human_interventions[:3]:
@@ -577,6 +911,104 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
             }
         )
 
+    token_budget_enabled = bool(exp.get("token_budget_enabled", False))
+    token_economy: dict[str, Any] = {"enabled": False}
+    if token_budget_enabled:
+        balances = [max(0, int(a.get("token_balance") or 0)) for a in agents]
+        init_total = sum(int(a.get("initial_token_budget") or 0) for a in agents)
+        rem_total = sum(balances)
+        total_transferred = sum(int(t_item.get("amount") or 0) for t_item in transfers)
+        transfer_count = len(transfers)
+        elim_count = sum(1 for a in agents if a.get("status") == "eliminated")
+        surv_count = len(agents) - elim_count
+        # Deterministic Gini coefficient over final token balances
+        n_ag = len(balances)
+        if n_ag > 0 and rem_total > 0:
+            sorted_b = sorted(balances)
+            weighted_sum = sum((i + 1) * val for i, val in enumerate(sorted_b))
+            gini = round(max(0.0, min(1.0, (2.0 * weighted_sum) / (n_ag * rem_total) - (n_ag + 1) / n_ag)), 3)
+        else:
+            gini = 0.0
+        token_economy = {
+            "enabled": True,
+            "initial_total_tokens": init_total,
+            "remaining_total_tokens": rem_total,
+            "total_transferred": total_transferred,
+            "transfer_count": transfer_count,
+            "survivors_count": surv_count,
+            "eliminated_count": elim_count,
+            "upkeep_per_round": int(exp.get("token_upkeep_per_round") or 0),
+            "gini_coefficient": gini,
+            "transfers": transfers,
+            "eliminations": eliminations,
+        }
+        if is_de:
+            bullets.append(
+                f"Token-Ökonomie: {surv_count} Überlebende, {elim_count} ausgeschieden, "
+                f"{transfer_count} Transfer(s) über {total_transferred} Tokens, Gini={gini:.3f}."
+            )
+        else:
+            bullets.append(
+                f"Token economy: {surv_count} survivor(s), {elim_count} eliminated, "
+                f"{transfer_count} transfer(s) totaling {total_transferred} tokens, Gini={gini:.3f}."
+            )
+        for a in agents:
+            if a.get("status") == "eliminated":
+                an = str(a.get("name") or "")
+                er = a.get("eliminated_round")
+                diagnostics.append(
+                    {
+                        "code": "agent_eliminated",
+                        "severity": "danger",
+                        "agent": an,
+                        "title": (
+                            f"{an}: ausgeschieden (R{er or '?'})"
+                            if is_de
+                            else f"{an}: eliminated (R{er or '?'})"
+                        ),
+                        "detail": (
+                            f"{an} erreichte 0 Tokens und schied dauerhaft aus."
+                            if is_de
+                            else f"{an} reached 0 tokens and was permanently eliminated."
+                        ),
+                        "message_ids": elim_msg_ids_by_agent.get(an, [])[:4],
+                    }
+                )
+        if transfer_count > 0:
+            tf_ids = [int(t_item["message_id"]) for t_item in transfers if t_item.get("message_id") is not None][:6]
+            diagnostics.append(
+                {
+                    "code": "active_token_trading",
+                    "severity": "ok",
+                    "count": transfer_count,
+                    "title": (
+                        f"Aktiver Token-Handel ({transfer_count}× · {total_transferred} tok)"
+                        if is_de
+                        else f"Active token trading ({transfer_count}× · {total_transferred} tok)"
+                    ),
+                    "detail": (
+                        f"Verbindliche Transfers zwischen Agenten über insgesamt {total_transferred} Tokens."
+                        if is_de
+                        else f"Binding transfers between agents totaling {total_transferred} tokens."
+                    ),
+                    "message_ids": tf_ids,
+                }
+            )
+        elif calls_made_val >= len(agents) and len(agents) > 0:
+            diagnostics.append(
+                {
+                    "code": "no_token_trades",
+                    "severity": "warning",
+                    "title": "Keine Token-Transfers" if is_de else "No token transfers executed",
+                    "detail": (
+                        "Trotz aktiviertem Token-Budget wurde kein verbindlicher Transfer durchgeführt."
+                        if is_de
+                        else "No binding token transfer was executed despite enabled survival budget."
+                    ),
+                    "message_ids": [],
+                }
+            )
+
     goal = {
         "title": str(exp.get("title") or ""),
         "prompt": str(exp.get("prompt") or ""),
@@ -587,6 +1019,7 @@ def build_experiment_report(full: dict[str, Any], lang: str = "en") -> dict[str,
         "goal": goal,
         "diagnostics": diagnostics,
         "ai_analysis": exp.get("ai_report"),
+        "token_economy": token_economy,
         "kpis": {
             "rounds": rounds,
             "agent_count": len(agents),
@@ -668,6 +1101,28 @@ def render_experiment_report_html(
 
     ai_html = ""
     if isinstance(ai, dict) and ai.get("goal_verdict"):
+        highlights_list = [str(h) for h in (ai.get("highlights") or []) if str(h).strip()]
+        highlights_html = (
+            f"<h3>{'Ergebnis auf einen Blick' if is_de else 'At a Glance'}</h3>"
+            f"<ul>{''.join(f'<li>{html.escape(h)}</li>' for h in highlights_list)}</ul>"
+            if highlights_list
+            else ""
+        )
+        story_list = [c for c in (ai.get("story") or []) if isinstance(c, dict) and (c.get("title") or c.get("summary"))]
+        story_items = "".join(
+            f"<li>"
+            + (f"<span class='chip mono'>{html.escape(str(c.get('rounds') or ''))}</span> " if c.get("rounds") else "")
+            + f"<strong>{html.escape(str(c.get('title') or ''))}</strong>"
+            + (f"<p>{html.escape(str(c.get('summary') or ''))}</p>" if c.get("summary") else "")
+            + "</li>"
+            for c in story_list
+        )
+        story_html = (
+            f"<h3>{'Die Story, die sich entwickelt hat' if is_de else 'How the Story Unfolded'}</h3>"
+            f"<ol>{story_items}</ol>"
+            if story_items
+            else ""
+        )
         worked_li = "".join(f"<li>{html.escape(str(item.get('point') or ''))}</li>" for item in (ai.get("what_worked") or []))
         wrong_li = "".join(f"<li>{html.escape(str(item.get('point') or ''))}</li>" for item in (ai.get("what_went_wrong") or []))
         sugg_li = "".join(f"<li>{html.escape(str(s))}</li>" for s in (ai.get("suggestions") or []))
@@ -682,12 +1137,14 @@ def render_experiment_report_html(
             src_badge += f" · {html.escape(str(ai['evaluator_model']))}"
         ai_html = (
             f"<section class='box ai-box'>"
-            f"<h2>Tiefenanalyse <span class='chip'>{html.escape(str(ai.get('goal_status') or ''))}</span> <span class='muted mono'>{src_badge}</span></h2>"
+            f"<h2>{'Tiefenanalyse' if is_de else 'Deep Analysis'} <span class='chip'>{html.escape(str(ai.get('goal_status') or ''))}</span> <span class='muted mono'>{src_badge}</span></h2>"
             f"<p><strong>{html.escape(str(ai.get('goal_verdict') or ''))}</strong></p>"
-            f"<div class='split-2'><div><h3>Was gut lief</h3><ul>{worked_li}</ul></div><div><h3>Was nicht lief</h3><ul>{wrong_li}</ul></div></div>"
-            + (f"<h3>Ursachenanalyse ({html.escape(str(rc.get('primary') or ''))})</h3><p>{html.escape(str(rc.get('explanation') or ''))}</p>" if rc.get("explanation") else "")
-            + (f"<h3>Modellvergleich</h3><table><tbody>{mc_rows}</tbody></table>" if mc_rows else "")
-            + (f"<h3>Vorschläge</h3><ul>{sugg_li}</ul>" if sugg_li else "")
+            f"{highlights_html}"
+            f"{story_html}"
+            f"<div class='split-2'><div><h3>{'Was gut lief' if is_de else 'What worked'}</h3><ul>{worked_li}</ul></div><div><h3>{'Was nicht lief' if is_de else 'What went wrong'}</h3><ul>{wrong_li}</ul></div></div>"
+            + (f"<h3>{'Ursachenanalyse' if is_de else 'Root cause'} ({html.escape(str(rc.get('primary') or ''))})</h3><p>{html.escape(str(rc.get('explanation') or ''))}</p>" if rc.get("explanation") else "")
+            + (f"<h3>{'Modellvergleich' if is_de else 'Model comparison'}</h3><table><tbody>{mc_rows}</tbody></table>" if mc_rows else "")
+            + (f"<h3>{'Vorschläge' if is_de else 'Suggestions'}</h3><ul>{sugg_li}</ul>" if sugg_li else "")
             + f"</section>"
         )
 
@@ -698,6 +1155,26 @@ def render_experiment_report_html(
             for d in diagnostics
         )
         diag_html = f"<h2>Gemessene Auffälligkeiten</h2><ul>{d_items}</ul>"
+
+    economy_html = ""
+    tok_econ = report.get("token_economy") or {}
+    if tok_econ.get("enabled"):
+        tf_chips = "".join(
+            f"<span class='chip'>R{int(tr.get('round_num') or 0)}: {html.escape(str(tr.get('sender') or ''))} → {html.escape(str(tr.get('recipient') or ''))} ({int(tr.get('amount') or 0)} tok)</span>"
+            for tr in (tok_econ.get("transfers") or [])
+        ) or f"<span class='muted'>{'Keine Transfers' if is_de else 'No transfers'}</span>"
+        economy_html = (
+            "<section class='box'>"
+            f"<h2>{'Token-Überlebensökonomie' if is_de else 'Token Survival Economy'}</h2>"
+            "<div class='kpis'>"
+            f"<div class='kpi'><div class='lbl'>{'Überlebende' if is_de else 'Survivors'}</div><div class='val mono'>{int(tok_econ.get('survivors_count') or 0)}</div></div>"
+            f"<div class='kpi'><div class='lbl'>{'Ausgeschieden' if is_de else 'Eliminated'}</div><div class='val mono'>{int(tok_econ.get('eliminated_count') or 0)}</div></div>"
+            f"<div class='kpi'><div class='lbl'>{'Transfer-Volumen' if is_de else 'Transfer Volume'}</div><div class='val mono'>{int(tok_econ.get('total_transferred') or 0)} ({int(tok_econ.get('transfer_count') or 0)}×)</div></div>"
+            f"<div class='kpi'><div class='lbl'>Gini</div><div class='val mono'>{float(tok_econ.get('gini_coefficient') or 0.0):.3f}</div></div>"
+            "</div>"
+            f"<div>{tf_chips}</div>"
+            "</section>"
+        )
 
     bullets_html = "".join(f"<li>{html.escape(b)}</li>" for b in report["summary_bullets"])
     timeline_html = "".join(
@@ -761,6 +1238,7 @@ def render_experiment_report_html(
         f"<p class='muted'>{html.escape(report['note'])}</p>"
         f"{goal_html}"
         f"{ai_html}"
+        f"{economy_html}"
         f"{diag_html}"
         "<div class='kpis'>"
         f"<div class='kpi'><div class='lbl'>Runden</div><div class='val mono'>{k['rounds']}</div></div>"
