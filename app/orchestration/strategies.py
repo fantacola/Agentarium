@@ -206,7 +206,7 @@ class SequentialStrategy(ExecutionStrategy):
             any_doc_event = False
             for doc_upd in parsed.document_updates:
                 if doc_upd.mode == "delete":
-                    deleted_sec = ctx.db.delete_document_section(exp_id, doc_upd.section_key)
+                    deleted_sec = ctx.db.delete_document_section(exp_id, doc_upd.section_key, round_num=round_num)
                     if deleted_sec:
                         doc_changed = True
                         any_doc_event = True
@@ -232,6 +232,7 @@ class SequentialStrategy(ExecutionStrategy):
                     mode=doc_upd.mode,
                     find=doc_upd.find,
                     replace_with=doc_upd.replace_with,
+                    round_num=round_num,
                 )
                 if saved_sec.get("unchanged"):
                     continue

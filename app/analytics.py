@@ -24,7 +24,7 @@ _RE_DISAGREE = re.compile(
     re.IGNORECASE,
 )
 _RE_AGREE = re.compile(
-    r"\b(i\s+agree|we\s+agree|agreed|i\s+support|we\s+support|support\s+[\w-]+'?s|deal\s+accepted|accept\s+the|accepted|co-sign|endorse|sounds\s+good|"
+    r"\b(i\s+agree|we\s+agree|agree\s+on|agree\s+with|agreed|i\s+support|we\s+support|support\s+[\w-]+'?s|deal\s+accepted|accept\s+the|accepted|co-sign|endorse|sounds\s+good|"
     r"einverstanden|stimme\s+zu|akzeptiert|unterstütze|in\s+ordnung)\b",
     re.IGNORECASE,
 )
@@ -232,6 +232,8 @@ def compute_agent_roles(
     max_score = max(raw_scores.values(), default=0.0)
     max_in = max((m["in_degree"] for m in metrics.values()), default=0)
     max_out = max((m["out_degree"] for m in metrics.values()), default=0)
+    rounds_observed = max([0] + [int(m.get("round_num") or 0) for m in scoped])
+    total_dms_in_scope = sum(c["dm_sent"] for c in acc.values())
 
     for n in names:
         m = metrics[n]
@@ -240,6 +242,14 @@ def compute_agent_roles(
             m["role"] = None
             continue
         partners = len(undirected_partners[n])
+        # Always flag completely disconnected agents in an active DM network as Isolated
+        if total_dms_in_scope >= max(4, n_nodes) and (m["dm_sent"] + m["dm_received"] == 0):
+            m["role"] = "Isolated"
+            continue
+        # Minimum sample threshold to avoid labeling early noise as a fixed role
+        if not (rounds_observed >= 4 or m["total_activity"] >= 6):
+            m["role"] = None
+            continue
         if total_agent_msgs >= max(3, n_nodes) and (
             m["total_activity"] == 0 or (m["dm_sent"] + m["dm_received"] == 0 and m["out_degree"] <= 1)
         ):
@@ -253,9 +263,13 @@ def compute_agent_roles(
             or (m["in_degree"] > m["out_degree"] and m["in_degree"] == max_in)
         ):
             role = "Target"
-        elif m["out_degree"] >= 2 and (
-            m["send_receive_ratio"] >= 1.5
-            or (m["out_degree"] == max_out and m["out_degree"] > m["in_degree"])
+        elif (
+            m["out_degree"] >= 2
+            and (m["dm_sent"] >= 1 or m["out_degree"] >= max(3, max_out))
+            and (
+                m["send_receive_ratio"] >= 1.5
+                or (m["out_degree"] == max_out and m["out_degree"] > m["in_degree"])
+            )
         ):
             role = "Initiator"
         elif m["total_activity"] >= 2:

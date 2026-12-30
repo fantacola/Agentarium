@@ -98,7 +98,7 @@ export const state = {
   // Navigation & layout
   activeView: "live", // overview | create | live | document
   liveSubView: ["feed", "network", "split-network"].includes(prefs.liveSubView) ? prefs.liveSubView : "split-network",
-  visualTab: prefs.visualTab === "network" ? "network" : "timeline", // timeline | network
+  visualTab: ["timeline", "network", "metrics"].includes(prefs.visualTab) ? prefs.visualTab : "timeline", // timeline | network | metrics
   networkLens: "all", // all | direct | work
   networkMaxRound: null,
   networkMinEdges: 1,
@@ -111,7 +111,7 @@ export const state = {
   density: prefs.density === "compact" ? "compact" : "comfortable",
   focusMode: false,
   leftSidebarOpen: prefs.leftSidebarOpen !== false,
-  inspectorOpen: prefs.inspectorOpen !== false,
+  inspectorOpen: prefs.inspectorOpen === true,
   docSplitOpen: false,
   inspectorTarget: null, // { type: 'agent' | 'message' | 'tool' | 'experiment', id }
 

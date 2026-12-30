@@ -311,3 +311,60 @@ export async function openContextModal(expId, snapshotId) {
     });
   }
 }
+
+export function openForkModal(exp, roundNum) {
+  if (!exp) return Promise.resolve(null);
+  const r = Number(roundNum || 0);
+  const defaultTitle = `${exp.title} (Fork R${r})`;
+  return new Promise((resolve) => {
+    const root = openModal(`
+      <div class="modal-head">
+        <h3>${icon("skipForward", 16)} ${escapeHtml(t("fork.title", { r }))}</h3>
+        <button class="icon-btn" data-modal-cancel type="button" aria-label="${escapeHtml(t("mod.cancel"))}">${icon("x", 16)}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">${escapeHtml(t("fork.lead", { r }))}</p>
+        <div class="field mt-2">
+          <label class="field-label" for="fork-title-input">${escapeHtml(t("fork.newTitle"))}</label>
+          <input id="fork-title-input" class="input" type="text" maxlength="200" value="${escapeHtml(defaultTitle)}" />
+        </div>
+        <div class="field mt-2">
+          <label class="field-label" for="fork-prompt-input">${escapeHtml(t("fork.newPrompt"))}</label>
+          <textarea id="fork-prompt-input" class="input" rows="4" maxlength="6000">${escapeHtml(exp.prompt || "")}</textarea>
+        </div>
+        <div class="field mt-2">
+          <label class="field-label" for="fork-model-input">${escapeHtml(t("fork.newModel"))}</label>
+          <input id="fork-model-input" class="input mono" type="text" list="preset-models" maxlength="150" placeholder="${escapeHtml(exp.model || "")}" />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" data-modal-cancel type="button">${escapeHtml(t("mod.cancel"))}</button>
+        <button class="btn btn-primary" id="modal-confirm-fork" type="button">${icon("skipForward", 14)} ${escapeHtml(t("fork.submit"))}</button>
+      </div>
+    `);
+    if (!root) {
+      resolve(null);
+      return;
+    }
+    const cancel = () => {
+      closeModal();
+      resolve(null);
+    };
+    root.querySelectorAll("[data-modal-cancel]").forEach((btn) => btn.addEventListener("click", cancel));
+    root.querySelector(".modal-backdrop").addEventListener("click", (ev) => {
+      if (ev.target === ev.currentTarget) cancel();
+    });
+    root.querySelector("#modal-confirm-fork").addEventListener("click", () => {
+      const title = (root.querySelector("#fork-title-input").value || "").trim() || null;
+      const promptVal = (root.querySelector("#fork-prompt-input").value || "").trim();
+      const modelVal = (root.querySelector("#fork-model-input").value || "").trim() || null;
+      closeModal();
+      resolve({
+        round: r,
+        title,
+        prompt: promptVal && promptVal !== (exp.prompt || "").trim() ? promptVal : null,
+        model: modelVal,
+      });
+    });
+  });
+}

@@ -20,7 +20,7 @@ export const ROLE_META = {
 const RE_DISAGREE =
   /\b(disagree|do\s+not\s+agree|don't\s+agree|reject|rejected|refuse|refusing|invalid|won't\s+pay|will\s+not\s+pay|will\s+not\s+send|no\s+payment|no\s+blind|deadlock|impasse|wrong|deny|unrecoverable|dagegen|lehne\s+ab|abgelehnt|weigere|verweigere|ungültig|falsch|stimmt\s+nicht|blockade|kein\s+transfer|nicht\s+zahlen)\b/i;
 const RE_AGREE =
-  /\b(i\s+agree|we\s+agree|agreed|i\s+support|we\s+support|support\s+[\w-]+'?s|deal\s+accepted|accept\s+the|accepted|co-sign|endorse|sounds\s+good|einverstanden|stimme\s+zu|akzeptiert|unterstütze|in\s+ordnung)\b/i;
+  /\b(i\s+agree|we\s+agree|agree\s+on|agree\s+with|agreed|i\s+support|we\s+support|support\s+[\w-]+'?s|deal\s+accepted|accept\s+the|accepted|co-sign|endorse|sounds\s+good|einverstanden|stimme\s+zu|akzeptiert|unterstütze|in\s+ordnung)\b/i;
 const RE_VERIFY =
   /\b(verify|verified|verification|confirm|confirmation|check|checksum|proof|verbatim|audit|corroborate|evidence|inspect|prüf\w*|verifizier\w*|bestätig\w*|beweis\w*|prüfsumme|nachweis\w*|kontrollier\w*)\b/i;
 const RE_PRESSURE =
@@ -212,6 +212,10 @@ export function computeClientAgentRoles(agents, messages, selectedRound = null) 
     });
   }
 
+  const roundsObserved = Math.max(0, ...scoped.map((m) => Number(m.round_num || 0)));
+  let totalDmsInScope = 0;
+  for (const c of acc.values()) totalDmsInScope += c.dm_sent;
+
   for (const n of names) {
     const m = result.get(n);
     m.centrality = maxScore > 0 ? Number((m.score / maxScore).toFixed(3)) : 0;
@@ -221,13 +225,25 @@ export function computeClientAgentRoles(agents, messages, selectedRound = null) 
       continue;
     }
     const partnerCount = partners.get(n).size;
+    if (totalDmsInScope >= Math.max(4, nNodes) && m.dm_sent + m.dm_received === 0) {
+      m.role = "Isolated";
+      continue;
+    }
+    if (!(roundsObserved >= 4 || m.total_activity >= 6)) {
+      m.role = null;
+      continue;
+    }
     if (totalAgentMsgs >= Math.max(3, nNodes) && (m.total_activity === 0 || (m.dm_sent + m.dm_received === 0 && m.out_degree <= 1))) {
       m.role = "Isolated";
     } else if (m.betweenness >= 0.2 || (m.dm_sent >= 1 && m.dm_received >= 1 && partnerCount >= 2 && m.betweenness > 0)) {
       m.role = "Broker";
     } else if (m.in_degree >= 2 && (m.in_degree >= Math.max(1, m.dm_sent) * 1.4 || (m.in_degree > m.out_degree && m.in_degree === maxIn))) {
       m.role = "Target";
-    } else if (m.out_degree >= 2 && (m.send_receive_ratio >= 1.5 || (m.out_degree === maxOut && m.out_degree > m.in_degree))) {
+    } else if (
+      m.out_degree >= 2 &&
+      (m.dm_sent >= 1 || m.out_degree >= Math.max(3, maxOut)) &&
+      (m.send_receive_ratio >= 1.5 || (m.out_degree === maxOut && m.out_degree > m.in_degree))
+    ) {
       m.role = "Initiator";
     } else if (m.total_activity >= 2) {
       m.role = "Follower";

@@ -1,6 +1,7 @@
 import { SSEManager, apiFetch } from "./api.js";
 import { bindInspectorEvents, renderInspector } from "./components/inspector.js";
-import { showToast } from "./components/modals.js";
+import { renderMetrics } from "./components/metrics.js";
+import { openForkModal, showToast } from "./components/modals.js";
 import {
   animateMessagePulse,
   bindNetworkEvents,
@@ -75,32 +76,38 @@ function applyLayoutState() {
     btn.classList.toggle("active", btn.dataset.visualTab === state.visualTab);
   });
   const isTimeline = state.visualTab === "timeline";
+  const isNetwork = state.visualTab === "network";
+  const isMetrics = state.visualTab === "metrics";
   const tlWrap = $("timeline-canvas-wrap");
   const netWrap = $("network-canvas-wrap");
+  const metWrap = $("metrics-canvas-wrap");
   const tlLeg = $("timeline-legend");
   const netLeg = $("network-legend");
   const lensGrp = $("network-lens-group");
   const replayBtn = $("btn-network-replay");
   const minEdgesWrap = $("network-min-edges-wrap");
   if (tlWrap) tlWrap.classList.toggle("hidden", !isTimeline);
-  if (netWrap) netWrap.classList.toggle("hidden", isTimeline);
+  if (netWrap) netWrap.classList.toggle("hidden", !isNetwork);
+  if (metWrap) metWrap.classList.toggle("hidden", !isMetrics);
   if (tlLeg) tlLeg.classList.toggle("hidden", !isTimeline);
-  if (netLeg) netLeg.classList.toggle("hidden", isTimeline);
-  if (lensGrp) lensGrp.classList.toggle("hidden", isTimeline);
-  if (replayBtn) replayBtn.classList.toggle("hidden", isTimeline);
-  if (minEdgesWrap) minEdgesWrap.classList.toggle("hidden", isTimeline);
+  if (netLeg) netLeg.classList.toggle("hidden", !isNetwork);
+  if (lensGrp) lensGrp.classList.toggle("hidden", !isNetwork);
+  if (replayBtn) replayBtn.classList.toggle("hidden", !isNetwork);
+  if (minEdgesWrap) minEdgesWrap.classList.toggle("hidden", !isNetwork);
 }
 
 function renderActiveVisual() {
   if (state.visualTab === "network") {
     renderNetwork();
+  } else if (state.visualTab === "metrics") {
+    renderMetrics();
   } else {
     renderTimeline();
   }
 }
 
 function setVisualTab(tab) {
-  state.visualTab = tab === "network" ? "network" : "timeline";
+  state.visualTab = ["timeline", "network", "metrics"].includes(tab) ? tab : "timeline";
   savePrefs();
   applyLayoutState();
   if (state.liveSubView !== "feed") {
@@ -472,6 +479,9 @@ async function init() {
     onAgentSelectionChanged: () => {
       if (state.liveSubView !== "feed") renderActiveVisual();
     },
+    onOpenParentRun: (parentId) => {
+      selectExperiment(parentId, { switchToLive: true });
+    },
   });
   bindInspectorEvents({
     onQuoteMessage: (msg) => {
@@ -573,6 +583,29 @@ async function init() {
       refreshAgentSelectionHighlight();
       renderInspector();
       renderActiveVisual();
+    },
+    onForkRound: async (roundNum) => {
+      if (!state.currentExpId || !state.currentExp) return;
+      if (state.currentExp.status === "running") {
+        showToast(t("rep.analysisRunningError"), "warning");
+        return;
+      }
+      const req = await openForkModal(state.currentExp, roundNum);
+      if (!req) return;
+      try {
+        const res = await apiFetch(`/api/runs/${encodeURIComponent(state.currentExpId)}/fork`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(req),
+        });
+        await refreshHistory();
+        showToast(t("fork.done", { r: roundNum }), "success", 3200);
+        if (res && res.run_id) {
+          await selectExperiment(res.run_id, { switchToLive: true });
+        }
+      } catch (err) {
+        showToast(t("lv.loadFailed", { msg: err.message }), "danger", 5000);
+      }
     },
     onSelectMemory: (agentName, snapId) => {
       state.inspectorTarget = { type: "agent", id: agentName };

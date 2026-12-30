@@ -15,6 +15,7 @@ let onSelectMessageCb = null;
 let onSelectAgentCb = null;
 let onSelectMemoryCb = null;
 let onClearFocusCb = null;
+let onForkRoundCb = null;
 
 function isNoisyRoundHeader(msg) {
   if (!msg || msg.kind !== "system") return false;
@@ -225,14 +226,21 @@ export function renderTimeline() {
   for (const grp of roundGroups) {
     const isCollapsed = collapsedSet.has(grp.round);
     const bandLabel = grp.round === 0 ? t("vis.setupBand") : t("vis.roundBand", { r: grp.round });
+    const forkBtnHtml =
+      grp.round >= 0
+        ? `<button type="button" class="tl-fork-btn" data-tl-fork-round="${grp.round}" title="${escapeHtml(t("fork.btn", { r: grp.round }))}">${icon("skipForward", 10)} <span>${escapeHtml(t("fork.btn", { r: grp.round }))}</span></button>`
+        : "";
     rowsHtml.push(`
-      <button type="button" class="tl-round-band ${isCollapsed ? "is-collapsed" : ""}" data-tl-toggle-round="${grp.round}" aria-expanded="${!isCollapsed}">
-        <span class="tl-round-chip">
-          <span class="tl-round-chev">${isCollapsed ? "▸" : "▾"}</span>
-          <span>${escapeHtml(bandLabel)}</span>
-          <span class="tl-round-count">(${grp.events.length})</span>
-        </span>
-      </button>
+      <div class="tl-round-band ${isCollapsed ? "is-collapsed" : ""}">
+        <button type="button" class="tl-round-toggle" data-tl-toggle-round="${grp.round}" aria-expanded="${!isCollapsed}">
+          <span class="tl-round-chip">
+            <span class="tl-round-chev">${isCollapsed ? "▸" : "▾"}</span>
+            <span>${escapeHtml(bandLabel)}</span>
+            <span class="tl-round-count">(${grp.events.length})</span>
+          </span>
+        </button>
+        ${forkBtnHtml}
+      </div>
     `);
     if (isCollapsed) continue;
 
@@ -453,11 +461,12 @@ function buildArrowRowHtml({ msgIdStr, isSel, dimCls, sPct, dPct, color, dashed,
   `;
 }
 
-export function bindTimelineEvents({ onSelectMessage, onSelectAgent, onSelectMemory, onClearFocus }) {
+export function bindTimelineEvents({ onSelectMessage, onSelectAgent, onSelectMemory, onClearFocus, onForkRound }) {
   onSelectMessageCb = onSelectMessage;
   onSelectAgentCb = onSelectAgent;
   onSelectMemoryCb = onSelectMemory;
   onClearFocusCb = onClearFocus;
+  onForkRoundCb = onForkRound;
 
   const legend = $("timeline-legend");
   if (legend) {
@@ -472,6 +481,12 @@ export function bindTimelineEvents({ onSelectMessage, onSelectAgent, onSelectMem
   if (!wrap) return;
 
   wrap.addEventListener("click", (ev) => {
+    const forkBtn = ev.target.closest("[data-tl-fork-round]");
+    if (forkBtn) {
+      ev.stopPropagation();
+      onForkRoundCb?.(Number(forkBtn.dataset.tlForkRound));
+      return;
+    }
     const toggleBtn = ev.target.closest("[data-tl-toggle-round]");
     if (toggleBtn) {
       ev.stopPropagation();

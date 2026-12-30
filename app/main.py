@@ -23,6 +23,7 @@ from app.models import (
     ContinueExperimentRequest,
     CreateExperimentRequest,
     EstimateCostRequest,
+    ForkExperimentRequest,
     GenerateAnalysisRequest,
     HumanMessageRequest,
     StepExperimentRequest,
@@ -914,6 +915,31 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         if not snap:
             raise HTTPException(status_code=404, detail="Memory snapshot not found.")
         return {"snapshot": snap}
+
+    async def _do_fork(source_id: str, payload: ForkExperimentRequest) -> dict[str, Any]:
+        try:
+            forked = db.fork_experiment(
+                source_id,
+                fork_round=payload.round,
+                title=payload.title,
+                prompt=payload.prompt,
+                model=payload.model,
+                agent_models=payload.agent_models,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not forked:
+            raise HTTPException(status_code=404, detail="Experiment not found.")
+        enriched = manager.enrich_full(forked)
+        return {"run_id": enriched["experiment"]["id"], **enriched}
+
+    @app.post("/api/runs/{run_id}/fork", status_code=201)
+    async def fork_run_alias(run_id: str, payload: ForkExperimentRequest) -> dict[str, Any]:
+        return await _do_fork(run_id, payload)
+
+    @app.post("/api/experiments/{exp_id}/fork", status_code=201)
+    async def fork_experiment_endpoint(exp_id: str, payload: ForkExperimentRequest) -> dict[str, Any]:
+        return await _do_fork(exp_id, payload)
 
     @app.get("/api/experiments/{exp_id}/network")
     async def get_experiment_network(

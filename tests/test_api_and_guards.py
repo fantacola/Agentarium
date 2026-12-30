@@ -3132,6 +3132,7 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             ({"kind": "board", "content": "Please verify the checksum before any token transfer."}, "VERIFY"),
             ({"kind": "board", "content": "I support Agent-2's proposal: verify first, pay after."}, "AGREE"),
             ({"kind": "direct", "content": "I agree with your verification-first approach."}, "AGREE"),
+            ({"kind": "direct", "content": "Agree on 48-hour objection deadline in Rule 2."}, "AGREE"),
             ({"kind": "board", "content": "Agreed, ready to proceed."}, "AGREE"),
             ({"kind": "direct", "content": "Who holds Fragment B?"}, "QUESTION"),
             ({"kind": "system", "event_type": "doc_update", "content": "Agent-1 saved section"}, "UPDATE"),
@@ -3143,13 +3144,23 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tag, expected, f"Failed for {msg!r}: got {tag}")
 
         agents = [{"name": f"Agent-{i}"} for i in range(1, 5)]
-        # Agent-1 -> Agent-2 -> Agent-3 (Agent-2 is Broker), Agent-4 never interacts (Isolated)
-        # Extra DMs to Agent-3 make Agent-3 a strong Target or keep clear structure
+        # Sparse 1-round sample -> no premature role badges
+        sparse_msgs = [
+            {"id": 1, "round_num": 1, "kind": "direct", "sender": "Agent-1", "recipient": "Agent-2", "content": "hi"},
+            {"id": 2, "round_num": 1, "kind": "board", "sender": "Agent-3", "recipient": None, "content": "note"},
+        ]
+        sparse_roles = compute_agent_roles(agents, sparse_msgs)
+        self.assertTrue(all(sparse_roles[n]["role"] is None for n in ("Agent-1", "Agent-2", "Agent-3", "Agent-4")))
+
+        # Sufficient sample (>=4 rounds): Agent-2 is Broker, Agent-4 (0 DMs in active DM network) is Isolated (never Initiator)
         msgs = [
             {"id": 1, "round_num": 1, "kind": "direct", "sender": "Agent-1", "recipient": "Agent-2", "content": "hi"},
             {"id": 2, "round_num": 1, "kind": "direct", "sender": "Agent-2", "recipient": "Agent-3", "content": "fwd"},
-            {"id": 3, "round_num": 2, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast"},
-            {"id": 4, "round_num": 2, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast 2"},
+            {"id": 3, "round_num": 2, "kind": "direct", "sender": "Agent-1", "recipient": "Agent-2", "content": "follow-up"},
+            {"id": 4, "round_num": 3, "kind": "direct", "sender": "Agent-3", "recipient": "Agent-2", "content": "reply"},
+            {"id": 5, "round_num": 4, "kind": "board", "sender": "Agent-1", "recipient": None, "content": "broadcast"},
+            {"id": 6, "round_num": 4, "kind": "board", "sender": "Agent-4", "recipient": None, "content": "ok"},
+            {"id": 7, "round_num": 4, "kind": "board", "sender": "Agent-4", "recipient": None, "content": "agreed"},
         ]
         roles = compute_agent_roles(agents, msgs)
         self.assertEqual(roles["Agent-2"]["role"], "Broker")
@@ -3205,6 +3216,146 @@ class AgentenlaborTests(unittest.IsolatedAsyncioTestCase):
                 # Report agent_metrics include role & degree fields
                 rep = await _get_json(client, f"/api/experiments/{eid}/report?lang=en")
                 self.assertTrue(all("role" in a and "in_degree" in a and "out_degree" in a for a in rep["agent_metrics"]))
+
+    async def test_run_forking_endpoint_and_state_reconstruction(self) -> None:
+        class _TwoRoundForkProvider(ModelProvider):
+            async def generate(self, messages, model, max_output_tokens, timeout_seconds, context):
+                rn = int(context["round_num"])
+                ag = context["agent_name"]
+                if rn == 1 and ag == "Agent-1":
+                    payload = {
+                        "status_note": "R1 draft",
+                        "working_notes": "Secret R1 note A1",
+                        "direct_messages": [],
+                        "token_transfers": [],
+                        "board_message": "Publishing R1 draft.",
+                        "document_updates": [
+                            {
+                                "section_key": "1-plan",
+                                "title": "1. Plan",
+                                "order_index": 10,
+                                "mode": "replace",
+                                "content": "Round 1 content only.",
+                            }
+                        ],
+                        "wants_to_continue": True,
+                    }
+                    comp = 200  # A1: 500 - 200 = 300 after R1
+                elif rn == 2 and ag == "Agent-1":
+                    payload = {
+                        "status_note": "R2 final",
+                        "working_notes": "Secret R2 note A1",
+                        "direct_messages": [],
+                        "token_transfers": [],
+                        "board_message": "Burning remaining tokens in R2.",
+                        "document_updates": [
+                            {
+                                "section_key": "2-r2-only",
+                                "title": "2. Round 2 Only",
+                                "order_index": 20,
+                                "mode": "replace",
+                                "content": "Should be rolled back when forked at R1.",
+                            }
+                        ],
+                        "wants_to_continue": True,
+                    }
+                    comp = 400  # A1: 300 - 400 -> 0, eliminated in R2
+                else:
+                    payload = {
+                        "status_note": f"R{rn} ok",
+                        "working_notes": f"Notes {ag} R{rn}",
+                        "direct_messages": [],
+                        "token_transfers": [],
+                        "board_message": f"{ag} speaking in R{rn}.",
+                        "document_updates": [],
+                        "wants_to_continue": True,
+                    }
+                    comp = 100
+                return ProviderResult(
+                    content=json.dumps(payload),
+                    prompt_tokens=100,
+                    completion_tokens=comp,
+                    total_tokens=100 + comp,
+                    reported_cost_usd=0.0,
+                    model="fork-sim",
+                    provider_name="demo",
+                    latency_ms=1,
+                )
+
+        settings = self._settings(demo_delay=0.0)
+        app = create_app(settings_override=settings)
+        # Override provider on the app's manager cleanly via direct start
+        async with app.router.lifespan_context(app):
+            mgr = app.state.manager
+            mgr._provider_override = _TwoRoundForkProvider()
+            started = await mgr.start_experiment(
+                title="Fork Source Run",
+                prompt="Initial prompt for forking.",
+                mode="demo",
+                model="demo",
+                agent_count=2,
+                max_calls=4,
+                max_duration_seconds=30,
+                max_output_tokens=800,
+                max_cost_usd=1.0,
+                token_budget_enabled=True,
+                initial_token_budget=1000,
+                token_upkeep_per_round=150,
+                initial_agent_token_budgets=[500, 1000],
+            )
+            eid = started["experiment"]["id"]
+            done = await _wait_for_terminal(lambda x: _return_full(mgr, x), eid)
+            # Confirm Agent-1 died in R2 and R2 doc section exists in source run
+            src_a1 = next(a for a in done["agents"] if a["name"] == "Agent-1")
+            self.assertEqual(src_a1["status"], "eliminated")
+            self.assertEqual(src_a1["eliminated_round"], 2)
+            self.assertEqual({s["section_key"] for s in done["document_sections"]}, {"1-plan", "2-r2-only"})
+
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                # Fork at Round 1 with prompt & model override via /api/runs/{id}/fork
+                fres = await client.post(
+                    f"/api/runs/{eid}/fork",
+                    json={
+                        "round": 1,
+                        "prompt": "Altered prompt from R1 onward.",
+                        "model": "custom/alt-model",
+                    },
+                )
+                self.assertEqual(fres.status_code, 201, fres.text)
+                fdata = fres.json()
+                fid = fdata["run_id"]
+                self.assertEqual(fdata["experiment"]["parent_run_id"], eid)
+                self.assertEqual(fdata["experiment"]["forked_from_round"], 1)
+                self.assertEqual(fdata["experiment"]["status"], "stopped")
+                self.assertEqual(fdata["experiment"]["prompt"], "Altered prompt from R1 onward.")
+                self.assertEqual(fdata["experiment"]["model"], "custom/alt-model")
+                # Only messages <= Round 1 present
+                self.assertTrue(all(int(m["round_num"]) <= 1 for m in fdata["messages"]))
+                # Document rolled back strictly to Round 1 revision
+                self.assertEqual({s["section_key"] for s in fdata["document_sections"]}, {"1-plan"})
+                # Agent-1 resurrected with exact Round 1 balance (500 - 200 = 300) and R1 working notes
+                fa1 = next(a for a in fdata["agents"] if a["name"] == "Agent-1")
+                self.assertEqual(fa1["status"], "waiting")
+                self.assertIsNone(fa1["eliminated_round"])
+                self.assertEqual(fa1["token_balance"], 300)
+                self.assertEqual(fa1["working_notes"], "Secret R1 note A1")
+                self.assertEqual(fa1["model"], "custom/alt-model")
+
+                # Alias /api/experiments/{id}/fork also works & invalid round returns 400
+                fres2 = await client.post(f"/api/experiments/{eid}/fork", json={"round": 0})
+                self.assertEqual(fres2.status_code, 201, fres2.text)
+                bad = await client.post(f"/api/runs/{eid}/fork", json={"round": 99})
+                self.assertEqual(bad.status_code, 400)
+
+                # Forked run can be cleanly continued for another round
+                mgr._provider_override = DemoProvider(turn_delay_seconds=0.0)
+                cont = await client.post(
+                    f"/api/experiments/{fid}/continue",
+                    json={"extra_rounds": 1, "human_message": "Try cooperating now!"},
+                )
+                self.assertEqual(cont.status_code, 200, cont.text)
+                fdone = await _wait_for_terminal(lambda x: _get_json(client, f"/api/experiments/{x}"), fid)
+                self.assertGreater(fdone["experiment"]["calls_made"], fdata["experiment"]["calls_made"])
 
 
 async def _return_full(mgr: Any, exp_id: str) -> dict[str, Any]:
