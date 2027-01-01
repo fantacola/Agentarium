@@ -45,6 +45,14 @@ export const EXECUTION_MODE_LABELS = {
 
 const PREFS_KEY = "agentarium_ui_prefs_v2";
 
+export const MOBILE_BREAKPOINT_PX = 820;
+
+export function isMobileViewport() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX}px)`).matches
+    : false;
+}
+
 export function loadPrefs() {
   try {
     const raw = window.localStorage.getItem(PREFS_KEY);
@@ -58,14 +66,16 @@ export function loadPrefs() {
 
 export function savePrefs() {
   try {
+    const existing = loadPrefs();
+    const mobile = isMobileViewport();
     window.localStorage.setItem(
       PREFS_KEY,
       JSON.stringify({
         lang: state.lang,
         theme: state.theme,
         density: state.density,
-        leftSidebarOpen: state.leftSidebarOpen,
-        inspectorOpen: state.inspectorOpen,
+        leftSidebarOpen: mobile ? existing.leftSidebarOpen !== false : state.leftSidebarOpen,
+        inspectorOpen: mobile ? existing.inspectorOpen === true : state.inspectorOpen,
         visualTab: state.visualTab,
         liveSubView: state.liveSubView,
       })
@@ -110,8 +120,8 @@ export const state = {
   theme: prefs.theme === "light" ? "light" : "dark",
   density: prefs.density === "compact" ? "compact" : "comfortable",
   focusMode: false,
-  leftSidebarOpen: prefs.leftSidebarOpen !== false,
-  inspectorOpen: prefs.inspectorOpen === true,
+  leftSidebarOpen: isMobileViewport() ? false : prefs.leftSidebarOpen !== false,
+  inspectorOpen: isMobileViewport() ? false : prefs.inspectorOpen === true,
   docSplitOpen: false,
   inspectorTarget: null, // { type: 'agent' | 'message' | 'tool' | 'experiment', id }
 

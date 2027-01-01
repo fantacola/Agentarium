@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Agentarium — Multi-Agent Lab</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261228-v3-i18n" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270101-mobile-drawer" />
 </head>
 <body>
   <header class="topbar">
@@ -353,8 +353,11 @@
       <div id="live-shell" class="live-shell">
         <aside class="live-left" aria-label="Agents">
           <div class="pane-head">
-            <span class="pane-title" data-i18n="lv.agentsTitle">Agents</span>
-            <span id="agents-count" class="count-pill">0</span>
+            <div class="pane-head-left">
+              <span class="pane-title" data-i18n="lv.agentsTitle">Agents</span>
+              <span id="agents-count" class="count-pill">0</span>
+            </div>
+            <button id="btn-close-left" class="icon-btn icon-btn-xs" type="button" data-i18n-title="lv.close" aria-label="Close" data-icon="x" data-icon-size="14"></button>
           </div>
           <div id="agents-list" class="agents-list">
             <p class="empty-state" data-i18n="lv.noAgents">No agents active yet.</p>
@@ -474,6 +477,7 @@
           </div>
           <div id="inspector-body" class="inspector-body"></div>
         </aside>
+        <div id="live-drawer-backdrop" class="live-drawer-backdrop" aria-hidden="true"></div>
       </div>
 
       <div class="live-subbar" role="tablist" aria-label="Live Lab view">
@@ -536,6 +540,6 @@
   <div id="modal-root" class="modal-root hidden"></div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/main.js?v=20261228-v3-i18n"></script>
+  <script type="module" src="/static/js/main.js?v=20270101-mobile-drawer"></script>
 </body>
 </html>

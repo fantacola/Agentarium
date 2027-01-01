@@ -11,7 +11,7 @@ import {
 import { bindTimelineEvents, highlightTimelineMessage, renderTimeline } from "./components/timeline.js";
 import { applyStaticTranslations, t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { $, savePrefs, state } from "./state.js";
+import { $, MOBILE_BREAKPOINT_PX, isMobileViewport, loadPrefs, savePrefs, state } from "./state.js";
 import { bindCreateEvents, loadExperimentIntoForm, populateConfigUI, refreshLocalizedCreateControls } from "./views/create.js";
 import { bindDocumentEvents, renderDocumentView, setDocSubTab } from "./views/document.js";
 import {
@@ -35,6 +35,26 @@ import {
 } from "./views/live.js";
 import { bindOverviewEvents, renderOverview } from "./views/overview.js";
 
+function setLeftSidebarOpen(force) {
+  const next = typeof force === "boolean" ? force : !state.leftSidebarOpen;
+  state.leftSidebarOpen = next;
+  if (next && isMobileViewport()) {
+    state.inspectorOpen = false;
+  }
+  savePrefs();
+  applyLayoutState();
+}
+
+function setInspectorOpen(force) {
+  const next = typeof force === "boolean" ? force : !state.inspectorOpen;
+  state.inspectorOpen = next;
+  if (next && isMobileViewport()) {
+    state.leftSidebarOpen = false;
+  }
+  savePrefs();
+  applyLayoutState();
+}
+
 function applyLayoutState() {
   document.documentElement.setAttribute("data-theme", state.theme);
   document.documentElement.setAttribute("data-density", state.density);
@@ -52,8 +72,14 @@ function applyLayoutState() {
   const focusBtn = $("btn-toggle-focus");
   const themeBtn = $("btn-theme-toggle");
 
-  if (leftBtn) leftBtn.classList.toggle("active", state.leftSidebarOpen);
-  if (rightBtn) rightBtn.classList.toggle("active", state.inspectorOpen);
+  if (leftBtn) {
+    leftBtn.classList.toggle("active", state.leftSidebarOpen);
+    leftBtn.setAttribute("aria-expanded", String(state.leftSidebarOpen));
+  }
+  if (rightBtn) {
+    rightBtn.classList.toggle("active", state.inspectorOpen);
+    rightBtn.setAttribute("aria-expanded", String(state.inspectorOpen));
+  }
   if (splitBtn) splitBtn.classList.toggle("active", state.docSplitOpen);
   if (focusBtn) {
     focusBtn.innerHTML = icon(state.focusMode ? "minimize" : "maximize", 15);
@@ -386,6 +412,19 @@ function bindGlobalEvents() {
     showToast(t("lv.densityToast", { mode: state.density === "compact" ? "Compact" : "Comfortable" }), "info", 1800);
   });
 
+  if (typeof window.matchMedia === "function") {
+    const mobileQuery = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX}px)`);
+    mobileQuery.addEventListener("change", (ev) => {
+      if (ev.matches) {
+        state.leftSidebarOpen = false;
+        state.inspectorOpen = false;
+      } else {
+        state.leftSidebarOpen = loadPrefs().leftSidebarOpen !== false;
+      }
+      applyLayoutState();
+    });
+  }
+
   // Keyboard shortcuts (ignored while typing inside form controls)
   document.addEventListener("keydown", (ev) => {
     const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
@@ -397,13 +436,12 @@ function bindGlobalEvents() {
     else if (ev.key === "3") setView("live");
     else if (ev.key === "4") setView("document");
     else if (ev.key === "[") {
-      state.leftSidebarOpen = !state.leftSidebarOpen;
-      savePrefs();
-      applyLayoutState();
+      setLeftSidebarOpen();
     } else if (ev.key === "]") {
-      state.inspectorOpen = !state.inspectorOpen;
-      savePrefs();
-      applyLayoutState();
+      setInspectorOpen();
+    } else if (ev.key === "Escape" && isMobileViewport() && $("modal-root")?.classList.contains("hidden")) {
+      if (state.leftSidebarOpen) setLeftSidebarOpen(false);
+      if (state.inspectorOpen) setInspectorOpen(false);
     } else if (ev.key.toLowerCase() === "f") {
       state.focusMode = !state.focusMode;
       applyLayoutState();
@@ -457,16 +495,8 @@ async function init() {
       setDocSubTab("report");
       setView("document");
     },
-    onToggleLeft: (force) => {
-      state.leftSidebarOpen = typeof force === "boolean" ? force : !state.leftSidebarOpen;
-      savePrefs();
-      applyLayoutState();
-    },
-    onToggleRight: (force) => {
-      state.inspectorOpen = typeof force === "boolean" ? force : !state.inspectorOpen;
-      savePrefs();
-      applyLayoutState();
-    },
+    onToggleLeft: (force) => setLeftSidebarOpen(force),
+    onToggleRight: (force) => setInspectorOpen(force),
     onToggleDocSplit: (force) => {
       state.docSplitOpen = typeof force === "boolean" ? force : !state.docSplitOpen;
       applyLayoutState();
@@ -518,11 +548,7 @@ async function init() {
       } else {
         state.inspectorTarget = { type: "agent", id: agentName };
         state.selectedMemorySnapshotId = null;
-        if (!state.inspectorOpen) {
-          state.inspectorOpen = true;
-          savePrefs();
-          applyLayoutState();
-        }
+        if (!state.inspectorOpen) setInspectorOpen(true);
       }
       refreshAgentSelectionHighlight();
       renderInspector();
@@ -530,11 +556,7 @@ async function init() {
     },
     onSelectEdge: (edge) => {
       state.inspectorTarget = { type: "edge", id: edge.key, data: edge };
-      if (!state.inspectorOpen) {
-        state.inspectorOpen = true;
-        savePrefs();
-        applyLayoutState();
-      }
+      if (!state.inspectorOpen) setInspectorOpen(true);
       renderInspector();
       renderNetwork();
     },
@@ -551,11 +573,7 @@ async function init() {
         type: msg.kind === "system" && msg.sender === "Tool" ? "tool" : "message",
         id: msg.id,
       };
-      if (!state.inspectorOpen) {
-        state.inspectorOpen = true;
-        savePrefs();
-        applyLayoutState();
-      }
+      if (!state.inspectorOpen) setInspectorOpen(true);
       selectMessageInFeed(msg.id);
       highlightTimelineMessage(msg.id);
       renderInspector();
@@ -568,11 +586,7 @@ async function init() {
       } else {
         state.inspectorTarget = { type: "agent", id: agentName };
         state.selectedMemorySnapshotId = null;
-        if (!state.inspectorOpen) {
-          state.inspectorOpen = true;
-          savePrefs();
-          applyLayoutState();
-        }
+        if (!state.inspectorOpen) setInspectorOpen(true);
       }
       refreshAgentSelectionHighlight();
       renderInspector();
@@ -611,11 +625,7 @@ async function init() {
       state.inspectorTarget = { type: "agent", id: agentName };
       state.selectedMemorySnapshotId = snapId;
       state.memoryHistoryOpen = true;
-      if (!state.inspectorOpen) {
-        state.inspectorOpen = true;
-        savePrefs();
-        applyLayoutState();
-      }
+      if (!state.inspectorOpen) setInspectorOpen(true);
       refreshAgentSelectionHighlight();
       renderInspector();
     },

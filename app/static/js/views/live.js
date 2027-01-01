@@ -12,6 +12,7 @@ import {
   formatDuration,
   formatTimeShort,
   getAgentColor,
+  isMobileViewport,
   shortModelName,
   state,
 } from "../state.js";
@@ -801,8 +802,17 @@ export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggl
   $("btn-toggle-right").addEventListener("click", () => onToggleRight?.());
   $("btn-toggle-doc-split").addEventListener("click", () => onToggleDocSplit?.());
   $("btn-toggle-focus").addEventListener("click", () => onToggleFocus?.());
+  if ($("btn-close-left")) {
+    $("btn-close-left").addEventListener("click", () => onToggleLeft?.(false));
+  }
   $("btn-close-inspector").addEventListener("click", () => onToggleRight?.(false));
   $("btn-close-split-doc").addEventListener("click", () => onToggleDocSplit?.(false));
+  if ($("live-drawer-backdrop")) {
+    $("live-drawer-backdrop").addEventListener("click", () => {
+      if (state.leftSidebarOpen) onToggleLeft?.(false);
+      if (state.inspectorOpen) onToggleRight?.(false);
+    });
+  }
 
   // Per-experiment composer draft & recipient persistence
   $("human-input").addEventListener("input", () => {
@@ -913,6 +923,9 @@ export function bindLiveEvents({ onAfterStop, onContinued, onOpenReport, onToggl
     }
     refreshAgentSelectionHighlight();
     renderInspector();
+    if (isMobileViewport() && state.leftSidebarOpen) {
+      onToggleLeft?.(false);
+    }
     onAgentSelectionChanged?.();
   });
 }
